@@ -10,3 +10,9 @@ export const LIGHT = {
   ambientVisibility: 0.4, // fora do cone
   playerAura: 70,
 };
+export const STAMINA = {
+  regen: 22, // por segundo
+  atrasoRegen: 0.6, // s após atacar/esquivar
+  minParaVoltar: 30, // após esgotar
+};
+export const DODGE = { custo: 22, duracao: 0.26, velocidade: 520, invulneravel: 0.32, recarga: 0.15 };

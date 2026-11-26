@@ -4,6 +4,9 @@ import { createTestMap, resolveCollisions } from "./map";
 import { drawWorld, drawFog, drawStick } from "./render";
 import { drawLightMask, drawTorchGlow } from "./lighting";
 import { LIGHT, PLAYER } from "./config/player";
+import { Combat } from "./combat";
+
+export interface HudState { health: number; stamina: number; souls: number; weapon: string; ammo: number | null; exhausted: boolean; dead: boolean; killed: number }
 
 export class Engine {
   private ctx: CanvasRenderingContext2D;
@@ -16,7 +19,12 @@ export class Engine {
   private cam = new Camera();
   private map = createTestMap();
   input: TouchInput;
-  player = { x: 0, y: 0, angle: 0, walk: 0, health: PLAYER.maxHealth, stamina: PLAYER.maxStamina };
+  player = { x: 0, y: 0, angle: 0, walk: 0, health: PLAYER.maxHealth, stamina: PLAYER.maxStamina, souls: 0 };
+  combat = new Combat();
+  attackHeld = false;
+  dead = false;
+  onHud?: (h: HudState) => void;
+  private hudT = 0;
   private raf = 0; private last = 0; private t = 0;
   private dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   paused = false;
@@ -26,10 +34,20 @@ export class Engine {
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
     this.input = new TouchInput(canvas);
-    this.player.x = this.map.width / 2; this.player.y = this.map.height / 2;
-    this.cam.snap(this.player.x, this.player.y);
+    this.reset();
     this.resize(); window.addEventListener("resize", this.resize);
     this.raf = requestAnimationFrame(this.loop);
+  }
+  reset() {
+    this.player = { x: this.map.width / 2, y: this.map.height / 2, angle: 0, walk: 0, health: PLAYER.maxHealth, stamina: PLAYER.maxStamina, souls: 0 };
+    this.combat = new Combat(); this.dead = false; this.attackHeld = false;
+    this.cam.snap(this.player.x, this.player.y);
+  }
+  dodge() { if (!this.paused && !this.dead) { const m = this.input.moveVector(); this.combat.tryDodge(this.player, m.x, m.y); } }
+  switchWeapon() { if (!this.dead) this.combat.switchWeapon(); }
+  hud(): HudState {
+    const c = this.combat, w = c.weapon, p = this.player;
+    return { health: p.health / PLAYER.maxHealth, stamina: p.stamina / PLAYER.maxStamina, souls: p.souls, weapon: w.nome, ammo: w.tipo === "fogo" ? c.ammo[w.id] ?? 0 : null, exhausted: c.exhausted, dead: this.dead, killed: c.killed };
   }
   destroy() { cancelAnimationFrame(this.raf); window.removeEventListener("resize", this.resize); this.input.destroy(); }
 
@@ -46,19 +64,30 @@ export class Engine {
     const dt = Math.min(0.05, this.last ? (now - this.last) / 1000 : 0); this.last = now;
     this.frames++; this.fpsT += dt;
     if (this.fpsT >= 0.5) { this.onFps?.(Math.round(this.frames / this.fpsT)); this.frames = 0; this.fpsT = 0; }
-    if (!this.paused) this.update(dt);
+    if (!this.paused && !this.dead) this.update(dt);
     this.draw();
+    this.hudT += dt;
+    if (this.hudT > 0.08) { this.hudT = 0; this.onHud?.(this.hud()); }
   };
 
   private update(dt: number) {
     this.t += dt;
     const p = this.player, mv = this.input.moveVector(), a = this.input.aim;
-    p.x += mv.x * PLAYER.speed * dt; p.y += mv.y * PLAYER.speed * dt;
+    const k = this.input.keys;
+    if (k.has(" ")) this.attackHeld = true;
+    if (k.has("shift")) { k.delete("shift"); this.dodge(); }
+    if (k.has("q")) { k.delete("q"); this.switchWeapon(); }
+    if (this.combat.dodgeT <= 0) { p.x += mv.x * PLAYER.speed * dt; p.y += mv.y * PLAYER.speed * dt; }
     resolveCollisions(this.map, p, PLAYER.radius);
     const mm = Math.hypot(mv.x, mv.y);
     p.walk += mm * dt * 12;
     if (a.active && Math.hypot(a.dx, a.dy) > 0.2) p.angle = lerpAngle(p.angle, Math.atan2(a.dy, a.dx), 1 - Math.exp(-18 * dt));
     else if (mm > 0.2) p.angle = lerpAngle(p.angle, Math.atan2(mv.y, mv.x), 1 - Math.exp(-6 * dt));
+    if (this.attackHeld) this.combat.tryAttack(p);
+    if (k.has(" ")) this.attackHeld = false;
+    this.combat.update(dt, p, this.map, this.cam);
+    resolveCollisions(this.map, p, PLAYER.radius);
+    if (p.health <= 0) { this.dead = true; this.attackHeld = false; this.onHud?.(this.hud()); }
     this.cam.follow(p.x + Math.cos(p.angle) * 40, p.y + Math.sin(p.angle) * 40, dt);
   }
 
@@ -66,7 +95,7 @@ export class Engine {
     const d = this.dpr, { cam, map, player: p, t } = this;
     const s = this.sctx;
     s.setTransform(d, 0, 0, d, 0, 0);
-    drawWorld(s, cam, map, p, t);
+    drawWorld(s, cam, map, p, t, (ctx) => { this.combat.draw(ctx, cam); this.combat.drawWeapon(ctx, p); });
     drawTorchGlow(s, cam, map);
     // camada borrada e escura (fora da luz)
     this.bctx.imageSmoothingEnabled = true;
@@ -95,6 +124,7 @@ export class Engine {
     const v = c.createRadialGradient(cam.w / 2, cam.h / 2, Math.min(cam.w, cam.h) * 0.35, cam.w / 2, cam.h / 2, Math.max(cam.w, cam.h) * 0.7);
     v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.7)");
     c.fillStyle = v; c.fillRect(0, 0, cam.w, cam.h);
+    if (this.combat.hurt > 0) { c.fillStyle = `rgba(140,0,0,${this.combat.hurt})`; c.fillRect(0, 0, cam.w, cam.h); }
     drawStick(c, this.input.move, 110, cam.h - 100, STICK_RADIUS);
     drawStick(c, this.input.aim, cam.w - 230, cam.h - 100, STICK_RADIUS);
   }

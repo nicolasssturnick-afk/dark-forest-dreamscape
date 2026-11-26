@@ -2,7 +2,7 @@ import type { Camera } from "./camera";
 import type { GameMap } from "./map";
 import { PLAYER } from "./config/player";
 
-export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameMap, p: { x: number; y: number; angle: number; walk: number }, t: number) {
+export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameMap, p: { x: number; y: number; angle: number; walk: number }, t: number, extra?: (ctx: CanvasRenderingContext2D) => void) {
   ctx.fillStyle = "#1c2216"; ctx.fillRect(0, 0, cam.w, cam.h);
   ctx.save(); ctx.translate(-cam.left, -cam.top);
   // limite do mapa
@@ -23,6 +23,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameM
     ctx.fillStyle = "#3d3f3a"; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.r, o.r * 0.8, o.seed * 6, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#55574f"; ctx.beginPath(); ctx.ellipse(o.x - o.r * 0.25, o.y - o.r * 0.25, o.r * 0.5, o.r * 0.35, o.seed * 6, 0, Math.PI * 2); ctx.fill();
   }
+  extra?.(ctx);
   drawPlayer(ctx, p);
   // copas das árvores (por cima)
   for (const o of map.obstacles) {
