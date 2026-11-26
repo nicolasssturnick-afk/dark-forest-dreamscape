@@ -3,7 +3,7 @@ import type { Camera } from "./camera";
 import type { GameMap } from "./map";
 
 /** Pinta a máscara de luz (branco = visível) em coordenadas de tela. */
-export function drawLightMask(ctx: CanvasRenderingContext2D, cam: Camera, px: number, py: number, angle: number, map: GameMap, t: number) {
+export function drawLightMask(ctx: CanvasRenderingContext2D, cam: Camera, px: number, py: number, angle: number, map: GameMap, t: number, extra: { x: number; y: number; r: number }[] = []) {
   const sx = px - cam.left, sy = py - cam.top;
   const R = LIGHT.flashlightRange, half = LIGHT.flashlightAngle / 2;
   const g = ctx.createRadialGradient(sx, sy, 10, sx, sy, R);
@@ -16,6 +16,11 @@ export function drawLightMask(ctx: CanvasRenderingContext2D, cam: Camera, px: nu
   const a = ctx.createRadialGradient(sx, sy, 0, sx, sy, LIGHT.playerAura);
   a.addColorStop(0, "rgba(255,255,255,0.9)"); a.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = a; ctx.beginPath(); ctx.arc(sx, sy, LIGHT.playerAura, 0, Math.PI * 2); ctx.fill();
+  for (const e of extra) {
+    const x = e.x - cam.left, y = e.y - cam.top, g2 = ctx.createRadialGradient(x, y, 0, x, y, e.r);
+    g2.addColorStop(0, "rgba(255,255,255,1)"); g2.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(x, y, e.r, 0, Math.PI * 2); ctx.fill();
+  }
   for (const tc of map.torches) {
     if (!cam.visible(tc.x, tc.y, tc.radius)) continue;
     const flick = tc.radius * (0.94 + 0.06 * Math.sin(t * 11) * Math.sin(t * 7.3));

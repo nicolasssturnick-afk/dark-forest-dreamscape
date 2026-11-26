@@ -18,7 +18,13 @@ export class Combat {
   wisps: Wisp[] = [];
   pendingHits: { at: number; w: WeaponDef; angle: number }[] = [];
   weaponIndex = 0;
-  ammo: Record<string, number> = {};
+  mag: Record<string, number> = {};
+  reserve: Record<string, number> = {};
+  reloadT = 0; reloadDur = 1;
+  anim: { t: number; dur: number; prep: number; w: WeaponDef; angle: number } | null = null;
+  recoil = 0; muzzle = 0; shake = 0;
+  shells: { x: number; y: number; vx: number; vy: number; t: number; rot: number }[] = [];
+  mags: { x: number; y: number; t: number; rot: number }[] = [];
   cooldown = 0;
   regenDelay = 0;
   exhausted = false;
@@ -28,10 +34,24 @@ export class Combat {
   waiting = HORDE.total; spawnTimer = HORDE.primeiroGrupo; groupSize = HORDE.tamanhoInicial; queued = 0; killed = 0;
   time = 0;
 
-  constructor() { for (const w of WEAPONS) if (w.tipo === "fogo") this.ammo[w.id] = w.municaoInicial ?? 0; }
+  constructor() {
+    for (const w of WEAPONS) if (w.tipo === "fogo") { this.mag[w.id] = w.carregador ?? 0; this.reserve[w.id] = w.municaoInicial ?? 0; }
+  }
+  private lastP: PlayerState | null = null;
+  startReload() {
+    const w = this.weapon;
+    if (w.tipo !== "fogo" || this.reloadT > 0) return;
+    if ((this.mag[w.id] ?? 0) >= (w.carregador ?? 0) || (this.reserve[w.id] ?? 0) <= 0) return;
+    this.reloadDur = this.reloadT = w.tempoRecarga ?? 1.2;
+    if (this.lastP) this.mags.push({ x: this.lastP.x, y: this.lastP.y, t: 0, rot: this.lastP.angle });
+  }
+  lights() {
+    const p = this.lastP; if (!p || this.muzzle <= 0) return [];
+    return [{ x: p.x + Math.cos(p.angle) * 34, y: p.y + Math.sin(p.angle) * 34, r: 170 * (this.muzzle / 0.07) }];
+  }
 
   get weapon() { return WEAPONS[this.weaponIndex]!; }
-  switchWeapon() { this.weaponIndex = (this.weaponIndex + 1) % WEAPONS.length; this.cooldown = Math.max(this.cooldown, 0.15); }
+  switchWeapon() { this.reloadT = 0; this.anim = null; this.weaponIndex = (this.weaponIndex + 1) % WEAPONS.length; this.cooldown = Math.max(this.cooldown, 0.15); }
 
   private spend(p: PlayerState, cost: number) {
     if (this.exhausted || p.stamina <= 0) return false;
@@ -43,17 +63,21 @@ export class Combat {
 
   tryAttack(p: PlayerState) {
     const w = this.weapon;
-    if (this.cooldown > 0 || this.dodgeT > 0) return;
+    if (this.cooldown > 0 || this.dodgeT > 0 || this.reloadT > 0) return;
     if (w.tipo === "fogo") {
-      if ((this.ammo[w.id] ?? 0) <= 0) { this.cooldown = 0.3; return; }
+      if ((this.mag[w.id] ?? 0) <= 0) { this.startReload(); this.cooldown = 0.3; return; }
       if (!this.spend(p, w.custoEstamina)) return;
-      this.ammo[w.id] = (this.ammo[w.id] ?? 0) - 1;
+      this.mag[w.id] = (this.mag[w.id] ?? 0) - 1;
+      this.recoil = 0.12; this.muzzle = 0.07; this.shake = Math.max(this.shake, 0.25);
+      const pa = p.angle + Math.PI / 2;
+      this.shells.push({ x: p.x + Math.cos(p.angle) * 16, y: p.y + Math.sin(p.angle) * 16, vx: Math.cos(pa) * 120 + (Math.random() - 0.5) * 40, vy: Math.sin(pa) * 120 + (Math.random() - 0.5) * 40, t: 0, rot: Math.random() * 6 });
       const s = w.velocidadeProjetil ?? 900;
       const ox = p.x + Math.cos(p.angle) * 22, oy = p.y + Math.sin(p.angle) * 22;
       this.projectiles.push({ x: ox, y: oy, vx: Math.cos(p.angle) * s, vy: Math.sin(p.angle) * s, life: w.alcance / s, w });
     } else {
       if (!this.spend(p, w.custoEstamina)) return;
       this.pendingHits.push({ at: this.time + (w.preparo ?? 0), w, angle: p.angle });
+      this.anim = { t: 0, dur: (w.preparo ?? 0) + 0.2 + 0.15, prep: w.preparo ?? 0, w, angle: p.angle };
     }
     this.cooldown = w.cadencia;
   }
@@ -76,7 +100,17 @@ export class Combat {
   }
 
   update(dt: number, p: PlayerState, map: GameMap, cam: Camera) {
-    this.time += dt;
+    this.time += dt; this.lastP = p;
+    this.recoil = Math.max(0, this.recoil - dt); this.muzzle = Math.max(0, this.muzzle - dt); this.shake = Math.max(0, this.shake - dt * 2.5);
+    if (this.anim) { this.anim.t += dt; if (this.anim.t >= this.anim.dur) this.anim = null; }
+    if (this.reloadT > 0) {
+      this.reloadT -= dt;
+      if (this.reloadT <= 0) { const w = this.weapon, need = (w.carregador ?? 0) - (this.mag[w.id] ?? 0), take = Math.min(need, this.reserve[w.id] ?? 0); this.mag[w.id] = (this.mag[w.id] ?? 0) + take; this.reserve[w.id] = (this.reserve[w.id] ?? 0) - take; }
+    }
+    for (const sh of this.shells) { sh.t += dt; sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.vx *= Math.exp(-6 * dt); sh.vy *= Math.exp(-6 * dt); sh.rot += dt * 10 * Math.exp(-sh.t * 3); }
+    this.shells = this.shells.filter((sh) => sh.t < 2.5);
+    for (const m of this.mags) m.t += dt;
+    this.mags = this.mags.filter((m) => m.t < 3);
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.iframes = Math.max(0, this.iframes - dt);
@@ -167,7 +201,10 @@ export class Combat {
       if (d > e.def.alcanceAtaque) { mx = Math.cos(e.angle + wob) * e.def.velocidade; my = Math.sin(e.angle + wob) * e.def.velocidade; e.walk += dt * 6; }
       else if (e.atk <= 0) {
         e.atk = e.def.intervaloAtaque;
-        if (this.iframes <= 0 && p.health > 0) { p.health = Math.max(0, p.health - e.def.dano); this.hurt = 0.35; }
+        if (this.iframes <= 0 && p.health > 0) {
+          p.health = Math.max(0, p.health - e.def.dano); this.hurt = 0.35; this.shake = Math.max(this.shake, 0.5);
+          p.x += (dx / d) * 10; p.y += (dy / d) * 10; this.iframes = 0.15;
+        }
       }
       const kf = Math.exp(-10 * dt);
       e.x += (mx + e.vx) * dt; e.y += (my + e.vy) * dt;
@@ -216,15 +253,66 @@ export class Combat {
     }
   }
 
-  drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerState) {
+  drawWeapon(ctx: CanvasRenderingContext2D, p: PlayerState, moving: number, layer: "under" | "over") {
     const w = this.weapon, r = PLAYER.radius;
-    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.angle);
-    ctx.fillStyle = w.cor;
-    if (w.tipo === "fogo") ctx.fillRect(r * 1.1, -r * 0.1, 10, 4);
-    else if (w.id === "machado_lenhador") { ctx.fillRect(r * 0.3, -r * 0.75, 18, 3); ctx.fillStyle = "#8b8f92"; ctx.fillRect(r * 0.3 + 14, -r * 0.75 - 4, 6, 10); }
-    else ctx.fillRect(r * 0.3, -r * 0.7, 26, 2.5);
+    ctx.save(); ctx.translate(p.x, p.y);
+    if (layer === "under") {
+      // cápsulas e pentes no chão
+      ctx.restore();
+      ctx.fillStyle = "#c9a24a";
+      for (const sh of this.shells) { ctx.save(); ctx.translate(sh.x, sh.y); ctx.rotate(sh.rot); ctx.fillRect(-2, -1, 4, 2); ctx.restore(); }
+      ctx.fillStyle = "#2a2a2a";
+      for (const m of this.mags) { const k = Math.min(1, m.t * 4); ctx.save(); ctx.translate(m.x + Math.cos(m.rot + 2) * 12 * k, m.y + Math.sin(m.rot + 2) * 12 * k); ctx.rotate(m.rot + k * 2); ctx.fillRect(-3, -2, 6, 4); ctx.restore(); }
+      return;
+    }
+    const body = p.angle;
+    if (w.tipo === "fogo") {
+      ctx.rotate(body);
+      const rec = this.recoil > 0 ? (this.recoil / 0.12) * 5 : 0;
+      let tilt = 0, drop = 0;
+      if (this.reloadT > 0) { const k = 1 - this.reloadT / this.reloadDur; tilt = Math.sin(k * Math.PI) * 0.7; drop = Math.sin(k * Math.PI) * 4; }
+      ctx.rotate(tilt - (this.recoil / 0.12) * 0.12);
+      const hx = r * 1.05 - rec, hy = r * 0.25 + drop;
+      ctx.strokeStyle = "#6b5d48"; ctx.lineWidth = 5; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(0, r * 0.7); ctx.lineTo(hx, hy); ctx.stroke();
+      ctx.fillStyle = "#222"; ctx.fillRect(hx - 2, hy - 2.5, 13, 5);
+      ctx.fillStyle = w.cor; ctx.fillRect(hx + 8, hy - 1, 3, 2);
+      if (this.reloadT > 0) { // mão trazendo pente novo
+        const k = 1 - this.reloadT / this.reloadDur, mx = r * 0.2 + k * (hx - r * 0.2), my = -r * 0.8 + k * (hy + r * 0.8);
+        ctx.fillStyle = "#2a2a2a"; ctx.fillRect(mx - 2, my - 3, 4, 6);
+      }
+      if (this.muzzle > 0) {
+        const k = this.muzzle / 0.07, fx = hx + 12;
+        ctx.fillStyle = `rgba(255,200,90,${k})`;
+        ctx.beginPath(); ctx.moveTo(fx, hy - 5 * k); ctx.lineTo(fx + 22 * k + Math.random() * 6, hy); ctx.lineTo(fx, hy + 5 * k); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = `rgba(255,250,210,${k})`; ctx.beginPath(); ctx.arc(fx + 2, hy, 4 * k, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore(); return;
+    }
+    // armas de mão: posição angular da arma relativa ao corpo
+    const half = ((w.arco ?? 90) * Math.PI) / 360;
+    let off = 0.9 + Math.sin(p.walk) * 0.15 * moving; // repouso: arma ao lado
+    let reach = 1;
+    const a = this.anim;
+    if (a) {
+      if (a.t < a.prep) { const k = a.t / Math.max(0.001, a.prep); off = 0.9 + (half + 0.3 - 0.9) * easeOut(k); reach = 1 - 0.15 * k; }
+      else if (a.t < a.prep + 0.2) { const k = (a.t - a.prep) / 0.2; off = (half + 0.3) - (2 * half + 0.3) * easeOut(k); reach = 1.15; }
+      else { const k = (a.t - a.prep - 0.2) / 0.15; off = -half + (0.9 + half) * k; }
+    }
+    ctx.rotate((a ? a.angle : body) + off);
+    const len = (w.id === "machado_lenhador" ? 34 : 38) * reach;
+    ctx.strokeStyle = "#6b5d48"; ctx.lineWidth = 5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(-r * 0.2, 0); ctx.lineTo(r * 0.95, 0); ctx.stroke();
+    if (w.id === "machado_lenhador") {
+      ctx.fillStyle = "#6e4c2a"; ctx.fillRect(r * 0.8, -1.5, len, 3);
+      ctx.fillStyle = "#8b8f92"; ctx.beginPath(); ctx.moveTo(r * 0.8 + len - 8, -1.5); ctx.lineTo(r * 0.8 + len + 2, -9); ctx.lineTo(r * 0.8 + len + 4, 4); ctx.lineTo(r * 0.8 + len - 6, 1.5); ctx.closePath(); ctx.fill();
+    } else {
+      ctx.fillStyle = "#3a2a1a"; ctx.fillRect(r * 0.8, -4, 3, 8);
+      ctx.fillStyle = w.cor; ctx.beginPath(); ctx.moveTo(r * 0.8 + 3, -1.6); ctx.lineTo(r * 0.8 + len, 0); ctx.lineTo(r * 0.8 + 3, 1.6); ctx.closePath(); ctx.fill();
+    }
     ctx.restore();
   }
 }
 
+function easeOut(k: number) { return 1 - (1 - k) * (1 - k); }
 function angDiff(a: number, b: number) { let d = a - b; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }

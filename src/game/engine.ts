@@ -1,12 +1,12 @@
 import { Camera } from "./camera";
 import { TouchInput, STICK_RADIUS } from "./input";
 import { createTestMap, resolveCollisions } from "./map";
-import { drawWorld, drawFog, drawStick } from "./render";
+import { drawWorld, drawFog, drawStick, drawPlayer } from "./render";
 import { drawLightMask, drawTorchGlow } from "./lighting";
 import { LIGHT, PLAYER } from "./config/player";
 import { Combat } from "./combat";
 
-export interface HudState { health: number; stamina: number; souls: number; weapon: string; ammo: number | null; exhausted: boolean; dead: boolean; killed: number }
+export interface HudState { health: number; stamina: number; souls: number; weapon: string; ammo: number | null; reserve: number; mag: number; reloading: boolean; exhausted: boolean; dead: boolean; killed: number }
 
 export class Engine {
   private ctx: CanvasRenderingContext2D;
@@ -25,6 +25,7 @@ export class Engine {
   dead = false;
   onHud?: (h: HudState) => void;
   private hudT = 0;
+  private moving = 0;
   private raf = 0; private last = 0; private t = 0;
   private dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   paused = false;
@@ -44,10 +45,11 @@ export class Engine {
     this.cam.snap(this.player.x, this.player.y);
   }
   dodge() { if (!this.paused && !this.dead) { const m = this.input.moveVector(); this.combat.tryDodge(this.player, m.x, m.y); } }
+  reload() { if (!this.dead) this.combat.startReload(); }
   switchWeapon() { if (!this.dead) this.combat.switchWeapon(); }
   hud(): HudState {
     const c = this.combat, w = c.weapon, p = this.player;
-    return { health: p.health / PLAYER.maxHealth, stamina: p.stamina / PLAYER.maxStamina, souls: p.souls, weapon: w.nome, ammo: w.tipo === "fogo" ? c.ammo[w.id] ?? 0 : null, exhausted: c.exhausted, dead: this.dead, killed: c.killed };
+    return { health: p.health / PLAYER.maxHealth, stamina: p.stamina / PLAYER.maxStamina, souls: p.souls, weapon: w.nome, ammo: w.tipo === "fogo" ? c.mag[w.id] ?? 0 : null, reserve: c.reserve[w.id] ?? 0, mag: w.carregador ?? 0, reloading: c.reloadT > 0, exhausted: c.exhausted, dead: this.dead, killed: c.killed };
   }
   destroy() { cancelAnimationFrame(this.raf); window.removeEventListener("resize", this.resize); this.input.destroy(); }
 
@@ -72,17 +74,18 @@ export class Engine {
 
   private update(dt: number) {
     this.t += dt;
-    const p = this.player, mv = this.input.moveVector(), a = this.input.aim;
+    const p = this.player, mv = this.input.moveVector();
     const k = this.input.keys;
     if (k.has(" ")) this.attackHeld = true;
     if (k.has("shift")) { k.delete("shift"); this.dodge(); }
+    if (k.has("r")) { k.delete("r"); this.combat.startReload(); }
     if (k.has("q")) { k.delete("q"); this.switchWeapon(); }
     if (this.combat.dodgeT <= 0) { p.x += mv.x * PLAYER.speed * dt; p.y += mv.y * PLAYER.speed * dt; }
     resolveCollisions(this.map, p, PLAYER.radius);
     const mm = Math.hypot(mv.x, mv.y);
     p.walk += mm * dt * 12;
-    if (a.active && Math.hypot(a.dx, a.dy) > 0.2) p.angle = lerpAngle(p.angle, Math.atan2(a.dy, a.dx), 1 - Math.exp(-18 * dt));
-    else if (mm > 0.2) p.angle = lerpAngle(p.angle, Math.atan2(mv.y, mv.x), 1 - Math.exp(-6 * dt));
+    this.moving = this.combat.dodgeT > 0 ? 1 : Math.min(1, mm);
+    if (mm > 0.15) p.angle = lerpAngle(p.angle, Math.atan2(mv.y, mv.x), 1 - Math.exp(-14 * dt));
     if (this.attackHeld) this.combat.tryAttack(p);
     if (k.has(" ")) this.attackHeld = false;
     this.combat.update(dt, p, this.map, this.cam);
@@ -93,9 +96,11 @@ export class Engine {
 
   private draw() {
     const d = this.dpr, { cam, map, player: p, t } = this;
+    const shk = this.combat.shake, ox = (Math.random() - 0.5) * shk * 14, oy = (Math.random() - 0.5) * shk * 14;
+    cam.x += ox; cam.y += oy;
     const s = this.sctx;
     s.setTransform(d, 0, 0, d, 0, 0);
-    drawWorld(s, cam, map, p, t, (ctx) => { this.combat.draw(ctx, cam); this.combat.drawWeapon(ctx, p); });
+    drawWorld(s, cam, map, p, t, (ctx) => { this.combat.draw(ctx, cam); this.combat.drawWeapon(ctx, p, this.moving, "under"); drawPlayer(ctx, p, this.moving, this.combat.hurt); this.combat.drawWeapon(ctx, p, this.moving, "over"); });
     drawTorchGlow(s, cam, map);
     // camada borrada e escura (fora da luz)
     this.bctx.imageSmoothingEnabled = true;
@@ -112,7 +117,7 @@ export class Engine {
     l.setTransform(1, 0, 0, 1, 0, 0); l.globalCompositeOperation = "source-over";
     l.clearRect(0, 0, this.light.width, this.light.height);
     l.setTransform(d, 0, 0, d, 0, 0);
-    drawLightMask(l, cam, p.x, p.y, p.angle, map, t);
+    drawLightMask(l, cam, p.x, p.y, p.angle, map, t, this.combat.lights());
     l.setTransform(1, 0, 0, 1, 0, 0);
     l.globalCompositeOperation = "source-in";
     l.drawImage(this.sharp, 0, 0);
@@ -120,13 +125,13 @@ export class Engine {
     c.drawImage(this.light, 0, 0);
     c.setTransform(d, 0, 0, d, 0, 0);
     drawFog(c, cam, t);
+    cam.x -= ox; cam.y -= oy;
     // vinheta
     const v = c.createRadialGradient(cam.w / 2, cam.h / 2, Math.min(cam.w, cam.h) * 0.35, cam.w / 2, cam.h / 2, Math.max(cam.w, cam.h) * 0.7);
     v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.7)");
     c.fillStyle = v; c.fillRect(0, 0, cam.w, cam.h);
     if (this.combat.hurt > 0) { c.fillStyle = `rgba(140,0,0,${this.combat.hurt})`; c.fillRect(0, 0, cam.w, cam.h); }
     drawStick(c, this.input.move, 110, cam.h - 100, STICK_RADIUS);
-    drawStick(c, this.input.aim, cam.w - 230, cam.h - 100, STICK_RADIUS);
   }
 }
 

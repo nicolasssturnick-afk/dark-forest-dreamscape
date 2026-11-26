@@ -24,7 +24,6 @@ export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameM
     ctx.fillStyle = "#55574f"; ctx.beginPath(); ctx.ellipse(o.x - o.r * 0.25, o.y - o.r * 0.25, o.r * 0.5, o.r * 0.35, o.seed * 6, 0, Math.PI * 2); ctx.fill();
   }
   extra?.(ctx);
-  drawPlayer(ctx, p);
   // copas das árvores (por cima)
   for (const o of map.obstacles) {
     if (o.kind !== "tree" || !cam.visible(o.x, o.y, o.r * 2)) continue;
@@ -36,26 +35,42 @@ export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameM
   ctx.restore();
 }
 
-function drawPlayer(ctx: CanvasRenderingContext2D, p: { x: number; y: number; angle: number; walk: number }) {
+export function drawPlayer(ctx: CanvasRenderingContext2D, p: { x: number; y: number; angle: number; walk: number }, moving: number, hurt: number) {
   const r = PLAYER.radius;
-  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.angle);
-  const sw = Math.sin(p.walk) * 5;
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.angle + Math.sin(p.walk) * 0.07 * moving);
+  const sw = Math.sin(p.walk) * 6 * moving;
   ctx.fillStyle = "#1b1b1b";
-  ctx.beginPath(); ctx.ellipse(sw, -r * 0.55, 5, 4, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(-sw, r * 0.55, 5, 4, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#4a4236"; ctx.beginPath(); ctx.ellipse(0, 0, r * 0.75, r, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "#6b5d48"; ctx.fillRect(r * 0.3, r * 0.2, r * 0.9, 5); // braço + lanterna
-  ctx.fillStyle = "#c9c2a0"; ctx.fillRect(r * 1.1, r * 0.15, 4, 7);
-  ctx.fillStyle = "#2d261f"; ctx.beginPath(); ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(sw, -r * 0.5, 5.5, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-sw, r * 0.5, 5.5, 4, 0, 0, Math.PI * 2); ctx.fill();
+  const bob = 1 + Math.abs(Math.sin(p.walk)) * 0.05 * moving;
+  const red = hurt > 0.15;
+  ctx.fillStyle = red ? "#8a2a22" : "#4a4236"; ctx.beginPath(); ctx.ellipse(0, 0, r * 0.75 * bob, r, 0, 0, Math.PI * 2); ctx.fill();
+  // mão esquerda com lanterna
+  ctx.fillStyle = "#6b5d48"; ctx.beginPath(); ctx.arc(r * 0.55 - sw * 0.3, -r * 0.75, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#c9c2a0"; ctx.fillRect(r * 0.6 - sw * 0.3, -r * 0.85, 7, 3);
+  ctx.fillStyle = red ? "#b04030" : "#2d261f"; ctx.beginPath(); ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
 }
 
+let fogBlob: HTMLCanvasElement | null = null;
+function getFogBlob() {
+  if (fogBlob) return fogBlob;
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d")!, gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, "rgba(150,160,150,0.05)"); gr.addColorStop(1, "rgba(150,160,150,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return (fogBlob = c);
+}
+/** névoa presa ao mundo (não segue o jogador), bordas suaves */
 export function drawFog(ctx: CanvasRenderingContext2D, cam: Camera, t: number) {
-  ctx.fillStyle = "rgba(140,150,140,0.035)";
-  for (let i = 0; i < 7; i++) {
-    const x = ((i * 397 + t * 14 - cam.left * 0.6) % (cam.w + 400) + cam.w + 400) % (cam.w + 400) - 200;
-    const y = ((i * 251 + Math.sin(t * 0.2 + i) * 40 - cam.top * 0.6) % (cam.h + 400) + cam.h + 400) % (cam.h + 400) - 200;
-    ctx.beginPath(); ctx.arc(x, y, 180 + (i % 3) * 60, 0, Math.PI * 2); ctx.fill();
+  const blob = getFogBlob(), cell = 260, drift = t * 12;
+  const x0 = Math.floor((cam.left - drift) / cell) - 1, y0 = Math.floor(cam.top / cell) - 1;
+  for (let gx = x0; gx < x0 + cam.w / cell + 3; gx++) for (let gy = y0; gy < y0 + cam.h / cell + 3; gy++) {
+    const h = Math.abs(Math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453) % 1;
+    if (h < 0.4) continue;
+    const size = 300 + h * 260;
+    const x = gx * cell + drift + h * 120 - cam.left, y = gy * cell + Math.sin(t * 0.3 + h * 6) * 20 - cam.top;
+    ctx.drawImage(blob, x - size / 2, y - size / 2, size, size);
   }
 }
 

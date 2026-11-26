@@ -41,10 +41,11 @@ export default function Game() {
       </div>
       <button className="weapon-btn" onPointerDown={(e) => { stop(e); eng.current?.switchWeapon(); }} aria-label="Trocar arma">
         <span className="weapon-name">{hud?.weapon ?? ""}</span>
-        {hud?.ammo != null && <span className="weapon-ammo">{hud.ammo} balas</span>}
+        {hud?.ammo != null && <span className="weapon-ammo">{hud.reloading ? "recarregando…" : `${hud.ammo}/${hud.mag} · ${hud.reserve}`}</span>}
         <span className="weapon-hint">⇄ trocar</span>
       </button>
       <button className="act-btn act-attack" onPointerDown={(e) => { stop(e); setAttack(true); }} onPointerUp={() => setAttack(false)} onPointerCancel={() => setAttack(false)} onPointerLeave={() => setAttack(false)} aria-label="Ataque">⚔</button>
+      {hud?.ammo != null && <button className="act-btn act-reload" onPointerDown={(e) => { stop(e); eng.current?.reload(); }} aria-label="Recarregar">⟲</button>}
       <button className="act-btn act-dodge" onPointerDown={(e) => { stop(e); eng.current?.dodge(); }} aria-label="Esquiva">↯</button>
       {paused && <div className="overlay"><h2>PAUSADO</h2><button className="hud-btn-lg" onPointerDown={(e) => { stop(e); togglePause(); }}>Continuar</button></div>}
       {hud?.dead && (

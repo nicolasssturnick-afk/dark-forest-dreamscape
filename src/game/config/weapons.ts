@@ -17,7 +17,9 @@ export interface WeaponDef {
   custoEstamina: number;
   empurrao: number;
   /** fogo */
-  municaoInicial?: number;
+  municaoInicial?: number; // reserva inicial
+  carregador?: number; // balas por pente
+  tempoRecarga?: number; // s
   velocidadeProjetil?: number;
   /** ainda não usados */
   raridade?: Rarity;
@@ -30,5 +32,5 @@ export interface WeaponDef {
 export const WEAPONS: WeaponDef[] = [
   { id: "espada_longa", nome: "Espada Longa", tipo: "mao", dano: 34, alcance: 62, arco: 110, cadencia: 0.45, preparo: 0.05, custoEstamina: 18, empurrao: 90, raridade: "comum", nivel: 1, cor: "#cfd3d6" },
   { id: "machado_lenhador", nome: "Machado de Lenhador", tipo: "mao", dano: 48, alcance: 70, arco: 220, cadencia: 0.9, preparo: 0.22, custoEstamina: 32, empurrao: 160, raridade: "comum", nivel: 1, cor: "#a07a4a" },
-  { id: "pistola_9mm", nome: "Pistola 9mm", tipo: "fogo", dano: 26, alcance: 520, cadencia: 0.28, custoEstamina: 3, empurrao: 50, municaoInicial: 36, velocidadeProjetil: 950, raridade: "comum", nivel: 1, cor: "#ffd27a" },
+  { id: "pistola_9mm", nome: "Pistola 9mm", tipo: "fogo", dano: 26, alcance: 520, cadencia: 0.28, custoEstamina: 3, empurrao: 50, municaoInicial: 36, carregador: 12, tempoRecarga: 1.3, velocidadeProjetil: 950, raridade: "comum", nivel: 1, cor: "#ffd27a" },
 ];
