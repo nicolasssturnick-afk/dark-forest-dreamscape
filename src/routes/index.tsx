@@ -1,23 +1,26 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, ClientOnly } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+const Game = lazy(() => import("@/components/Game"));
+
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Project DarkFlorest" },
+      { name: "description", content: "Sobrevivência de terror numa floresta escura. Jogue no celular deitado." },
+      { property: "og:title", content: "Project DarkFlorest" },
+      { property: "og:description", content: "Sobrevivência de terror numa floresta escura." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <ClientOnly fallback={<div className="game-root" />}>
+      <Suspense fallback={<div className="game-root" />}><Game /></Suspense>
+    </ClientOnly>
   );
 }

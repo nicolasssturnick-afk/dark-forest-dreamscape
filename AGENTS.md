@@ -28,3 +28,5 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Game code lives in src/game (input, camera, map, lighting, render, engine) with data in src/game/config; keeps future weapons/enemies data-driven.

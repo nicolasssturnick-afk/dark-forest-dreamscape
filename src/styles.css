@@ -154,3 +154,34 @@
     color: var(--color-foreground);
   }
 }
+
+:root {
+  --game-bg: oklch(0 0 0);
+  --hud-ink: oklch(0.88 0.03 85);
+  --hud-panel: oklch(0.15 0.01 80 / 0.55);
+  --hud-line: oklch(0.88 0.03 85 / 0.25);
+  --hud-health: oklch(0.5 0.17 25);
+  --hud-stamina: oklch(0.7 0.1 120);
+}
+html, body { background: var(--game-bg); overflow: hidden; overscroll-behavior: none; }
+.game-root { position: fixed; inset: 0; background: var(--game-bg); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; color: var(--hud-ink); font-family: Georgia, serif; }
+.game-canvas { position: absolute; inset: 0; display: block; }
+.hud-bars { position: absolute; top: max(12px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 5px; pointer-events: none; }
+.hud-bar { width: 160px; height: 9px; background: var(--hud-panel); border: 1px solid var(--hud-line); }
+.hud-bar-sm { width: 120px; height: 5px; }
+.hud-fill { height: 100%; }
+.hud-health { background: var(--hud-health); }
+.hud-stamina { background: var(--hud-stamina); }
+.hud-top { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; }
+.hud-fps { font: 11px monospace; opacity: 0.8; margin-right: 4px; }
+.hud-btn { width: 34px; height: 34px; border-radius: 6px; background: var(--hud-panel); border: 1px solid var(--hud-line); color: var(--hud-ink); font-size: 11px; opacity: 0.7; }
+.act-btn { position: absolute; border-radius: 9999px; background: var(--hud-panel); border: 1px solid var(--hud-line); color: var(--hud-ink); opacity: 0.75; }
+.act-btn:active { opacity: 1; transform: scale(0.94); }
+.act-attack { width: 68px; height: 68px; right: max(28px, env(safe-area-inset-right)); bottom: 70px; font-size: 26px; }
+.act-dodge { width: 50px; height: 50px; right: max(104px, calc(env(safe-area-inset-right) + 76px)); bottom: 22px; font-size: 20px; }
+.overlay { position: absolute; inset: 0; background: oklch(0 0 0 / 0.7); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; letter-spacing: 0.3em; }
+.hud-btn-lg { padding: 10px 28px; border: 1px solid var(--hud-line); background: var(--hud-panel); color: var(--hud-ink); letter-spacing: 0.15em; }
+.rotate-warn { display: none; position: absolute; inset: 0; background: var(--game-bg); flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; padding: 24px; z-index: 10; }
+.rotate-icon { font-size: 56px; animation: spin 2.5s ease-in-out infinite; }
+@keyframes spin { 0%,30% { transform: rotate(0) } 70%,100% { transform: rotate(90deg) } }
+@media (orientation: portrait) { .rotate-warn { display: flex; } }
