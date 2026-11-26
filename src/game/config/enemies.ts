@@ -23,3 +23,6 @@ export const SPAWN = {
   dia: { intervalo: 22, maxVivos: 4 },
   noite: { base: 14, porNoite: 5, intervalo: 3.5, grupoMin: 1, grupoMax: 3 },
 };
+
+/** horda de teste (etapa 2), usada até o novo sistema de dia/noite entrar */
+export const HORDE = { inimigo: "zumbi_comum", total: 30, maxAtivos: 15, intervaloGrupo: 6, primeiroGrupo: 2, tamanhoInicial: 3, tamanhoMax: 6 };

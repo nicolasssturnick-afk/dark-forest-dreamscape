@@ -85,7 +85,9 @@ export class Engine {
     const mm = Math.hypot(mv.x, mv.y);
     p.walk += mm * dt * 12;
     this.moving = this.combat.dodgeT > 0 ? 1 : Math.min(1, mm);
-    if (mm > 0.15) p.angle = lerpAngle(p.angle, Math.atan2(mv.y, mv.x), 1 - Math.exp(-14 * dt));
+    const a = this.input.aim;
+    if (a.active && Math.hypot(a.dx, a.dy) > 0.2) p.angle = lerpAngle(p.angle, Math.atan2(a.dy, a.dx), 1 - Math.exp(-18 * dt));
+    else if (mm > 0.15) p.angle = lerpAngle(p.angle, Math.atan2(mv.y, mv.x), 1 - Math.exp(-14 * dt));
     if (this.attackHeld) this.combat.tryAttack(p);
     if (k.has(" ")) this.attackHeld = false;
     this.combat.update(dt, p, this.map, this.cam);
@@ -132,6 +134,7 @@ export class Engine {
     c.fillStyle = v; c.fillRect(0, 0, cam.w, cam.h);
     if (this.combat.hurt > 0) { c.fillStyle = `rgba(140,0,0,${this.combat.hurt})`; c.fillRect(0, 0, cam.w, cam.h); }
     drawStick(c, this.input.move, 110, cam.h - 100, STICK_RADIUS);
+    drawStick(c, this.input.aim, cam.w - 230, cam.h - 100, STICK_RADIUS);
   }
 }
 
