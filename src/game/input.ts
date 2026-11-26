@@ -26,13 +26,12 @@ export class TouchInput {
   private kd = (e: KeyboardEvent) => this.keys.add(e.key.toLowerCase());
   private ku = (e: KeyboardEvent) => this.keys.delete(e.key.toLowerCase());
   private down = (e: PointerEvent) => {
-    if (e.clientX > window.innerWidth * 0.55) return; // só o analógico esquerdo
-    const s = this.move;
+    const s = e.clientX < window.innerWidth / 2 ? this.move : this.aim;
     if (s.active) return;
     Object.assign(s, { active: true, id: e.pointerId, ox: e.clientX, oy: e.clientY, dx: 0, dy: 0 });
   };
   private mv = (e: PointerEvent) => {
-    for (const s of [this.move]) {
+    for (const s of [this.move, this.aim]) {
       if (!s.active || s.id !== e.pointerId) continue;
       let dx = e.clientX - s.ox, dy = e.clientY - s.oy;
       const d = Math.hypot(dx, dy);
@@ -41,7 +40,7 @@ export class TouchInput {
     }
   };
   private up = (e: PointerEvent) => {
-    for (const s of [this.move]) if (s.id === e.pointerId) Object.assign(s, mk());
+    for (const s of [this.move, this.aim]) if (s.id === e.pointerId) Object.assign(s, mk());
   };
   moveVector() {
     let x = this.move.dx, y = this.move.dy;

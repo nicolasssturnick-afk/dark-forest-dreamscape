@@ -16,12 +16,10 @@ export const ENEMIES: Record<string, EnemyDef> = {
   zumbi_comum: { id: "zumbi_comum", nome: "Zumbi Comum", vida: 60, velocidade: 62, dano: 8, raio: 14, alcanceAtaque: 26, intervaloAtaque: 1.1, almas: 5, corPele: "#6f7a5c", corRoupa: "#3a3128" },
 };
 
-export const HORDE = {
+export const SPAWN = {
   inimigo: "zumbi_comum",
-  total: 30,
-  maxAtivos: 15,
-  intervaloGrupo: 6, // s
-  primeiroGrupo: 2,
-  tamanhoInicial: 3,
-  tamanhoMax: 6,
+  maxAtivos: 15, // só os mais próximos ficam ativos
+  distanciaSumir: 1500,
+  dia: { intervalo: 22, maxVivos: 4 },
+  noite: { base: 14, porNoite: 5, intervalo: 3.5, grupoMin: 1, grupoMax: 3 },
 };
