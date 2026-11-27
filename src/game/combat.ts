@@ -1,7 +1,7 @@
-import { ENEMIES, HORDE, type EnemyDef } from "./config/enemies";
+import { ENEMIES, HORDE, SPAWN, type EnemyDef } from "./config/enemies";
 import { WEAPONS, type WeaponDef } from "./config/weapons";
 import { DODGE, PLAYER, STAMINA } from "./config/player";
-import { resolveCollisions, type GameMap } from "./map";
+import { resolveCollisions, moveOnLand, walkable, type GameMap } from "./map";
 import type { Camera } from "./camera";
 
 export interface Enemy { def: EnemyDef; x: number; y: number; hp: number; vx: number; vy: number; flash: number; atk: number; walk: number; angle: number }
@@ -33,6 +33,8 @@ export class Combat {
   // horda
   waiting = HORDE.total; spawnTimer = HORDE.primeiroGrupo; groupSize = HORDE.tamanhoInicial; queued = 0; killed = 0;
   time = 0;
+  worldNight = 0; worldDay = 1;
+  equip(id: string) { const index = WEAPONS.findIndex(w => w.id === id); if (index >= 0) { this.weaponIndex = index; this.reloadT = 0; this.anim = null; } }
 
   constructor() {
     for (const w of WEAPONS) if (w.tipo === "fogo") { this.mag[w.id] = w.carregador ?? 0; this.reserve[w.id] = w.municaoInicial ?? 0; }
@@ -50,7 +52,7 @@ export class Combat {
     return [{ x: p.x + Math.cos(p.angle) * 34, y: p.y + Math.sin(p.angle) * 34, r: 170 * (this.muzzle / 0.07) }];
   }
 
-  get weapon() { return WEAPONS[this.weaponIndex]!; }
+  get weapon(): WeaponDef { const weapon = WEAPONS[this.weaponIndex] ?? WEAPONS[0]; if (!weapon) throw new Error("Nenhuma arma configurada"); return weapon; }
   switchWeapon() { this.reloadT = 0; this.anim = null; this.weaponIndex = (this.weaponIndex + 1) % WEAPONS.length; this.cooldown = Math.max(this.cooldown, 0.15); }
 
   private spend(p: PlayerState, cost: number) {
@@ -122,13 +124,13 @@ export class Combat {
     // esquiva
     if (this.dodgeT > 0) {
       this.dodgeT -= dt;
-      p.x += this.dodgeDx * DODGE.velocidade * dt; p.y += this.dodgeDy * DODGE.velocidade * dt;
+      moveOnLand(map, p, this.dodgeDx * DODGE.velocidade * dt, this.dodgeDy * DODGE.velocidade * dt, PLAYER.radius);
       p.walk += dt * 30;
       if (this.dodgeT <= 0) this.dodgeCd = DODGE.recarga;
     }
     // golpes corpo a corpo
     for (let i = this.pendingHits.length - 1; i >= 0; i--) {
-      const h = this.pendingHits[i]!;
+      const h = this.pendingHits[i]; if (!h) continue;
       if (this.time < h.at) continue;
       this.pendingHits.splice(i, 1);
       const half = ((h.w.arco ?? 90) * Math.PI) / 360;
@@ -147,6 +149,7 @@ export class Combat {
     for (const pr of this.projectiles) {
       pr.life -= dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt;
       for (const o of map.obstacles) {
+        if (o.hits <= 0 || o.resource === "graveto" || o.resource === "arbusto") continue;
         const cr = o.kind === "tree" ? o.r * 0.45 : o.r;
         if (Math.abs(pr.x - o.x) < cr && Math.hypot(pr.x - o.x, pr.y - o.y) < cr) { pr.life = 0; break; }
       }
@@ -164,28 +167,22 @@ export class Combat {
   }
 
   private updateHorde(dt: number, p: PlayerState, map: GameMap, cam: Camera) {
-    if (this.waiting > 0) {
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        const n = Math.min(this.groupSize, this.waiting);
-        this.waiting -= n; this.queued += n;
-        this.groupSize = Math.min(HORDE.tamanhoMax, this.groupSize + 1);
-        this.spawnTimer = HORDE.intervaloGrupo;
+    this.enemies = this.enemies.filter(e => Math.hypot(e.x-p.x,e.y-p.y)<SPAWN.distanciaSumir);
+    this.spawnTimer -= dt;
+    const night=this.worldNight>.5;
+    const limit=Math.min(SPAWN.maxAtivos,night?SPAWN.noite.base+(this.worldDay-1)*SPAWN.noite.porNoite:SPAWN.dia.maxVivos);
+    if(this.spawnTimer>0 || this.enemies.length>=limit)return;
+    this.spawnTimer=night?SPAWN.noite.intervalo:SPAWN.dia.intervalo;
+    const def=ENEMIES[SPAWN.inimigo];if(!def)return;
+    const count=night?Math.min(SPAWN.noite.grupoMax,limit-this.enemies.length):1;
+    const dist=Math.hypot(cam.w,cam.h)/2+100;
+    for(let i=0;i<count;i++) {
+      for(let attempt=0;attempt<16;attempt++) {
+        const angle=Math.random()*Math.PI*2,x=p.x+Math.cos(angle)*dist,y=p.y+Math.sin(angle)*dist;
+        if(x<20||y<20||x>map.width-20||y>map.height-20||!walkable(map,x,y,def.raio))continue;
+        const enemy:Enemy={def,x,y,hp:def.vida,vx:0,vy:0,flash:0,atk:.5,walk:Math.random()*6,angle:0};
+        resolveCollisions(map,enemy,def.raio);this.enemies.push(enemy);break;
       }
-    }
-    // entra na tela só quando houver vaga (limite invisível)
-    if (this.queued > 0 && this.enemies.length < HORDE.maxAtivos) {
-      const def = ENEMIES[HORDE.inimigo]!;
-      const base = Math.random() * Math.PI * 2;
-      const slots = Math.min(this.queued, HORDE.maxAtivos - this.enemies.length);
-      const dist = Math.hypot(cam.w, cam.h) / 2 + 80;
-      for (let i = 0; i < slots; i++) {
-        const a = base + (Math.random() - 0.5) * 0.8;
-        const e: Enemy = { def, x: p.x + Math.cos(a) * (dist + Math.random() * 60), y: p.y + Math.sin(a) * (dist + Math.random() * 60), hp: def.vida, vx: 0, vy: 0, flash: 0, atk: 0.5, walk: Math.random() * 6, angle: 0 };
-        resolveCollisions(map, e, def.raio);
-        this.enemies.push(e);
-      }
-      this.queued -= slots;
     }
   }
 
@@ -207,12 +204,13 @@ export class Combat {
         }
       }
       const kf = Math.exp(-10 * dt);
-      e.x += (mx + e.vx) * dt; e.y += (my + e.vy) * dt;
+      moveOnLand(map, e, (mx + e.vx) * dt, (my + e.vy) * dt, e.def.raio);
       e.vx *= kf; e.vy *= kf;
     }
     // separação simples
     for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) {
-      const a = es[i]!, b = es[j]!, dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = a.def.raio + b.def.raio;
+      const a = es[i], b = es[j]; if (!a || !b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), min = a.def.raio + b.def.raio;
       if (d < min && d > 0.01) { const k = (min - d) / 2 / d; a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k; }
     }
     for (const e of es) {
@@ -223,8 +221,8 @@ export class Combat {
   }
 
   /** desenha em coordenadas de mundo */
-  draw(ctx: CanvasRenderingContext2D, cam: Camera) {
-    for (const e of this.enemies) {
+  draw(ctx: CanvasRenderingContext2D, cam: Camera, enemy?: Enemy, effectsOnly = false) {
+    for (const e of effectsOnly ? [] : enemy ? [enemy] : this.enemies) {
       if (!cam.visible(e.x, e.y, 30)) continue;
       const r = e.def.raio;
       ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.angle);
@@ -239,6 +237,7 @@ export class Combat {
       ctx.fillStyle = "#7a1010"; ctx.fillRect(r * 0.3, -3, 2, 2); ctx.fillRect(r * 0.3, 1, 2, 2);
       ctx.restore();
     }
+    if (enemy) return;
     for (const s of this.swings) {
       const half = ((s.w.arco ?? 90) * Math.PI) / 360, k = 1 - s.t / 0.18;
       ctx.strokeStyle = `rgba(230,225,210,${0.45 * k})`; ctx.lineWidth = 6;

@@ -1,7 +1,7 @@
-import type { Rarity } from "./weapons";
+import { WEAPONS, type Rarity } from "./weapons";
 import type { ToolKind } from "./resources";
 
-export type ItemTipo = "recurso" | "ferramenta" | "consumivel" | "municao";
+export type ItemTipo = "recurso" | "ferramenta" | "consumivel" | "municao" | "arma";
 
 export interface ItemDef {
   id: string;
@@ -44,6 +44,8 @@ export const ITEMS: ItemDef[] = [
   { id: "agua", nome: "Água", tipo: "consumivel", pilha: 5, icone: "◉", cor: "#6aa0c0" },
   { id: "municao_9mm", nome: "Munição 9mm", tipo: "municao", pilha: 60, icone: "⁞", cor: "#ffd27a", municaoPara: "pistola_9mm" },
 ];
+
+for (const w of WEAPONS) ITEMS.push({ id: w.id, nome: w.nome, tipo: "arma", pilha: 1, icone: "", cor: w.cor, raridade: w.raridade ?? "comum", nivel: 1 });
 
 export const ITEM_BY_ID: Record<string, ItemDef> = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
 

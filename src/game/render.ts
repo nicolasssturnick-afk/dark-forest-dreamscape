@@ -1,37 +1,78 @@
 import type { Camera } from "./camera";
-import type { GameMap } from "./map";
+import { biomeAt, quarryBlend, type GameMap, type Chunk } from "./map";
+import { WORLD } from "./config/world";
+import { EFFECTS } from "./config/animations";
+import { hash2 } from "./noise";
+import { drawSprite, spriteImage } from "./sprites";
 import { PLAYER } from "./config/player";
 
-export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameMap, p: { x: number; y: number; angle: number; walk: number }, t: number, extra?: (ctx: CanvasRenderingContext2D) => void) {
-  ctx.fillStyle = "#1c2216"; ctx.fillRect(0, 0, cam.w, cam.h);
+const terrainCache = new Map<string, HTMLCanvasElement>();
+function terrainChunk(chunk: Chunk) {
+  const key = chunk.key;
+  const ready = ['forest', 'quarry', 'water'].every(id => spriteImage(id));
+  const cached = terrainCache.get(key); if (cached && ready) return cached;
+  if (!ready) return null;
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = WORLD.chunkSize;
+  const ctx = canvas.getContext('2d'); if (!ctx) return null;
+  const forest = spriteImage('forest'), alternate = spriteImage('forest_alt'), quarry = spriteImage('quarry'), water = spriteImage('water');
+  if (!forest || !quarry || !water) return null;
+  const tile = 64;
+  for (let x = 0; x < WORLD.chunkSize; x += tile) for (let y = 0; y < WORLD.chunkSize; y += tile) {
+    const wx = chunk.x + x, wy = chunk.y + y;
+    const base = hash2(WORLD.seed, wx, wy) > .5 && alternate ? alternate : forest;
+    ctx.drawImage(base, (wx % 256), (wy % 256), tile, tile, x, y, tile, tile);
+    ctx.globalAlpha = quarryBlend(wx + 32, wy + 32);
+    ctx.drawImage(quarry, wx % 256, wy % 256, tile, tile, x, y, tile, tile); ctx.globalAlpha = 1;
+    if (biomeAt(wx + 32, wy + 32) === 'agua') ctx.drawImage(water, wx % 256, wy % 256, tile, tile, x, y, tile, tile);
+  }
+  // Blend a narrow wet shoreline rather than leaving sharp terrain squares.
+  for (let x = 0; x < WORLD.chunkSize; x += 32) for (let y = 0; y < WORLD.chunkSize; y += 32) {
+    const wx = chunk.x + x, wy = chunk.y + y;
+    if (biomeAt(wx + 16, wy + 16) !== 'agua') continue;
+    const gradient = ctx.createRadialGradient(x + 16, y + 16, 8, x + 16, y + 16, 40);
+    gradient.addColorStop(0, 'rgba(12,28,29,.45)'); gradient.addColorStop(1, 'rgba(12,28,29,0)'); ctx.fillStyle = gradient; ctx.fillRect(x - 24,y - 24,80,80);
+  }
+  terrainCache.set(key, canvas); return canvas;
+}
+export interface DrawActor { y: number; draw: (ctx: CanvasRenderingContext2D) => void }
+export function drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, map: GameMap, p: { x: number; y: number; angle: number; walk: number }, t: number, actors: DrawActor[] = []) {
+  ctx.fillStyle = '#1c2216'; ctx.fillRect(0, 0, cam.w, cam.h);
   ctx.save(); ctx.translate(-cam.left, -cam.top);
-  // limite do mapa
-  ctx.strokeStyle = "#0a0c08"; ctx.lineWidth = 40; ctx.strokeRect(-20, -20, map.width + 40, map.height + 40);
-  ctx.fillStyle = "#273020";
-  for (const g of map.grass) if (cam.visible(g.x, g.y, g.s)) ctx.fillRect(g.x, g.y, g.s, 1.5);
-  // tocha (base)
-  for (const tc of map.torches) {
-    if (!cam.visible(tc.x, tc.y, 20)) continue;
-    ctx.fillStyle = "#3a2a1a"; ctx.beginPath(); ctx.arc(tc.x, tc.y, 7, 0, Math.PI * 2); ctx.fill();
-    const f = 5 + Math.sin(t * 13) * 1.5;
-    ctx.fillStyle = "#ffb347"; ctx.beginPath(); ctx.arc(tc.x, tc.y - 2, f, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#fff2b0"; ctx.beginPath(); ctx.arc(tc.x, tc.y - 2, f * 0.45, 0, Math.PI * 2); ctx.fill();
+  for (const key of terrainCache.keys()) if (!map.chunks.has(key)) terrainCache.delete(key);
+  for (const chunk of map.chunks.values()) {
+    const canvas = terrainChunk(chunk); if (canvas) ctx.drawImage(canvas,chunk.x,chunk.y);
+    else { ctx.fillStyle = '#ff00ff'; ctx.fillRect(chunk.x,chunk.y,WORLD.chunkSize,WORLD.chunkSize); ctx.fillStyle = '#000'; ctx.font='14px monospace';ctx.fillText('forest.png / quarry.png / water.png',chunk.x+12,chunk.y+30); }
   }
-  // pedras
+  // Texture-based flowing water, clipped to passability cells.
+  const water = spriteImage('water');
+  if (water) {
+    ctx.globalAlpha = .16;
+    for (let x=Math.floor(cam.left/64)*64;x<cam.left+cam.w;x+=64) for(let y=Math.floor(cam.top/64)*64;y<cam.top+cam.h;y+=64) {
+      if (biomeAt(x+32,y+32)==='agua') ctx.drawImage(water, ((x+t*5)%160+160)%160,((y+t*3)%160+160)%160,64,64,x,y,64,64);
+    }
+    ctx.globalAlpha = 1;
+  }
+  for (const g of map.grass) if (cam.visible(g.x,g.y,70)) {
+    ctx.save();ctx.translate(g.x,g.y);ctx.rotate(Math.sin(t*.8+g.x)*.025);drawSprite(ctx,g.sprite,0,0,g.s);ctx.restore();
+  }
+  const sorted: DrawActor[] = [...actors];
   for (const o of map.obstacles) {
-    if (o.kind !== "rock" || !cam.visible(o.x, o.y, o.r)) continue;
-    ctx.fillStyle = "#3d3f3a"; ctx.beginPath(); ctx.ellipse(o.x, o.y, o.r, o.r * 0.8, o.seed * 6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#55574f"; ctx.beginPath(); ctx.ellipse(o.x - o.r * 0.25, o.y - o.r * 0.25, o.r * 0.5, o.r * 0.35, o.seed * 6, 0, Math.PI * 2); ctx.fill();
+    if (!cam.visible(o.x,o.y,240)) continue;
+    sorted.push({ y:o.y, draw:c=>{
+      c.save();c.translate(o.x,o.y);
+      const exhausted=o.hits<=0;
+      if (exhausted && o.kind==='tree' && o.fall<EFFECTS.tombar) {c.globalAlpha=1-o.fall/EFFECTS.tombar;c.rotate(o.fall/EFFECTS.tombar*1.5);drawSprite(c,o.sprite,0,0);c.globalAlpha=1;}
+      const id=exhausted?(o.kind==='tree'?'stump':o.resource==='graveto'||o.resource==='arbusto'?'leaves':'rubble'):o.sprite;
+      c.rotate(Math.sin(t*1.4+o.seed*6)*.012+(o.flash>0?Math.sin(o.flash*90)*.07:0));
+      if(o.flash>0)c.filter='brightness(1.8)';drawSprite(c,id,0,0);c.restore();
+    }});
   }
-  extra?.(ctx);
-  // copas das árvores (por cima)
-  for (const o of map.obstacles) {
-    if (o.kind !== "tree" || !cam.visible(o.x, o.y, o.r * 2)) continue;
-    ctx.fillStyle = "#2b1e14"; ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 0.45, 0, Math.PI * 2); ctx.fill();
-    const sway = Math.sin(t * 0.8 + o.seed * 10) * 2;
-    ctx.fillStyle = "rgba(16,30,14,0.92)"; ctx.beginPath(); ctx.arc(o.x + sway, o.y, o.r * 1.6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "rgba(28,46,22,0.9)"; ctx.beginPath(); ctx.arc(o.x + sway - o.r * 0.3, o.y - o.r * 0.3, o.r * 1.05, 0, Math.PI * 2); ctx.fill();
-  }
+  for(const chest of map.chests) if(cam.visible(chest.x,chest.y,90)) sorted.push({y:chest.y,draw:c=>{
+    drawSprite(c,'chest',chest.x,chest.y);
+    if(chest.open>0){c.save();c.globalAlpha=chest.open;drawSprite(c,'chest_open',chest.x,chest.y);c.restore();}
+  }});
+  for(const torch of map.torches) if(cam.visible(torch.x,torch.y,110)) sorted.push({y:torch.y,draw:c=>{c.save();c.translate(torch.x,torch.y);c.scale(1,1+Math.sin(t*11)*.015);drawSprite(c,'torch',0,0);c.restore();}});
+  sorted.sort((a,b)=>a.y-b.y);for(const actor of sorted)actor.draw(ctx);
   ctx.restore();
 }
 
@@ -56,7 +97,8 @@ let fogBlob: HTMLCanvasElement | null = null;
 function getFogBlob() {
   if (fogBlob) return fogBlob;
   const c = document.createElement("canvas"); c.width = c.height = 128;
-  const g = c.getContext("2d")!, gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  const g = c.getContext("2d"); if (!g) return c;
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
   gr.addColorStop(0, "rgba(150,160,150,0.05)"); gr.addColorStop(1, "rgba(150,160,150,0)");
   g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   return (fogBlob = c);

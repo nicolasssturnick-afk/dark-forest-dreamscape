@@ -1,7 +1,7 @@
 import { ITEM_BY_ID, MOCHILA, type Recipe } from "./config/items";
 import type { ToolKind } from "./config/resources";
 
-export interface Slot { item: string; qtd: number; dur?: number }
+export interface Slot { item: string; qtd: number; dur?: number; raridade?: "comum" | "rara" }
 
 export class Inventory {
   slots: (Slot | null)[];

@@ -30,3 +30,6 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - Game code lives in src/game (input, camera, map, lighting, render, engine) with data in src/game/config; keeps future weapons/enemies data-driven.
+- The world streams deterministic chunks and stores only mutable differences in a versioned browser save; this bounds memory while preserving exploration.
+- Sprite manifests hold image pointers, foot anchors and dimensions; world rendering sorts base positions so artwork and collision remain independent.
+- Survival interactions are isolated from combat and configured in src/game/config; tools never enter the combat weapon list.
