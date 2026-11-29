@@ -79,7 +79,7 @@ export class Survival {
   else if(def.municaoPara){combat.reserve[def.municaoPara]=(combat.reserve[def.municaoPara]??0)+slot.qtd;this.inventory.slots[slotIndex]=null;}
   else if(def.tipo==='arma'){combat.equip(slot.item);this.say(`${def.nome} equipada`);}
  }
- restore(save:SavedGame){this.inventory=new Inventory(save.slots);this.seconds=save.seconds;this.chests=save.chests;}
+ restore(save:SavedGame){this.inventory=new Inventory(save.slots.map(slot=>slot?{item:slot.item,qtd:slot.qtd,...(slot.dur!==undefined?{dur:slot.dur}:{}),...(slot.raridade?{raridade:slot.raridade}:{})}:null));this.seconds=save.seconds;this.chests=Object.fromEntries(Object.entries(save.chests).map(([id,entries])=>[id,entries.map(e=>({qtd:e.qtd,...(e.item?{item:e.item}:{}),...(e.arma?{arma:e.arma}:{}),...(e.nivel!==undefined?{nivel:e.nivel}:{})}))]));}
  drawTool(ctx:CanvasRenderingContext2D,p:PlayerState){
   if(this.swing<=0)return;
   const k=1-this.swing/EFFECTS.golpe,angle=p.angle+1.5-k*2.8;

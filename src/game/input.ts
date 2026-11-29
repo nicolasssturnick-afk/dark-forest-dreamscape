@@ -24,7 +24,7 @@ export class TouchInput {
     window.removeEventListener("keyup", this.ku);
   }
   private kd = (e: KeyboardEvent) => this.keys.add(e.key.toLowerCase());
-  private ku = (e: KeyboardEvent) => this.keys.delete(e.key.toLowerCase());
+  private ku = (e: KeyboardEvent) => { this.keys.delete(e.key.toLowerCase()); };
   private down = (e: PointerEvent) => {
     const s = e.clientX < window.innerWidth / 2 ? this.move : this.aim;
     if (s.active) return;

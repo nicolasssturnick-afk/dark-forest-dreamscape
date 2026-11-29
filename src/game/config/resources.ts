@@ -36,8 +36,8 @@ export const RESOURCES: Record<string, ResourceDef> = {
 
 /** pesos de aparecimento por bioma */
 export const BIOME_SPAWNS: Record<"floresta" | "pedreira", Record<string, number>> = {
-  floresta: { arvore: 60, graveto: 22, pedra: 8, carvao: 3, ferro: 2 },
-  pedreira: { pedra: 38, carvao: 18, ferro: 16, quartzo: 9, arvore: 6, graveto: 6 },
+  floresta: { arvore: 60, graveto: 22, arbusto: 10, pedra: 8, carvao: 3, ferro: 2 },
+  pedreira: { pedra: 38, carvao: 18, ferro: 16, quartzo: 9, arvore: 6, graveto: 6, arbusto: 4 },
 };
 
 for (const [id, sprites] of Object.entries({ pedra: ["rock", "rock_alt"], carvao: ["coal"], ferro: ["iron"], quartzo: ["quartz"] })) {

@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { Inventory } from '@/game/inventory';
+import { ITEMS, ITEM_BY_ID, MOCHILA, RECIPES } from '@/game/config/items';
+import { RESOURCES, BIOME_SPAWNS } from '@/game/config/resources';
+import { WORLD, DAY } from '@/game/config/world';
+import { harvestAccess, harvestHit } from '@/game/harvest';
+import { generateChunk, createTestMap, streamChunks, moveOnLand, reveal, type Obstacle } from '@/game/map';
+import { dayInfo } from '@/game/daynight';
+import { rollLoot } from '@/game/loot';
+import { Survival } from '@/game/survival';
+import { Combat } from '@/game/combat';
+import { loadGame, writeGame, SAVE_KEY, type SavedGame } from '@/game/save';
+function node(resource: string): Obstacle {return {id:'test',kind:resource==='arvore'?'tree':'rock',x:0,y:0,r:20,seed:1,resource,sprite:'rock',hits:4,maxHits:4,flash:0,fall:0,exhaustedDay:null};}
+const player=()=>({x:0,y:0,angle:0,walk:0,health:20,stamina:100,souls:0});
+describe('Stage 3 world rules',()=>{
+ it('keeps exactly five inventory slots',()=>{expect(MOCHILA.slots).toBe(5);expect(new Inventory().slots).toHaveLength(5);});
+ it('stacks only to the configured limit and returns overflow',()=>{const inv=new Inventory();expect(inv.add('madeira',101)).toBe(1);expect(inv.slots.map(s=>s?.qtd)).toEqual([20,20,20,20,20]);});
+ it.each(RECIPES)('charges three material and two twigs for $resultado',recipe=>{const material=recipe.resultado.split('_')[1];expect(recipe.custo).toEqual([{item:material,qtd:3},{item:'graveto',qtd:2}]);const inv=new Inventory();inv.add(material??'',3);inv.add('graveto',2);expect(inv.craft(recipe)).toBe(true);expect(inv.count(material??'')).toBe(0);expect(inv.count('graveto')).toBe(0);expect(inv.count(recipe.resultado)).toBe(1);});
+ it('does not lose materials when a crafted tool cannot fit',()=>{const inv=new Inventory();inv.add('madeira',20);inv.add('graveto',20);inv.add('pedra',20);inv.add('carvao',20);inv.add('ferro',15);const recipe=RECIPES[0];if(!recipe)throw new Error('Missing recipe');expect(inv.craft(recipe)).toBe(false);expect(inv.count('madeira')).toBe(20);expect(inv.count('graveto')).toBe(20);});
+ it.each(['arvore','graveto','arbusto','pedra','carvao','ferro','quartzo'])('gives exactly one item per hit for %s',resource=>{const inv=new Inventory();inv.add('picareta_ferro',1);inv.add('machado_ferro',1);const target=node(resource),id=RESOURCES[resource]?.drops[0]?.item;if(!id)throw new Error('Missing drop');expect(harvestHit(target,inv,1)?.full).toBe(false);expect(inv.count(id)).toBe(1);expect(target.hits).toBe(3);});
+ it('collects wood barehanded three times slower than a wooden axe',()=>{const bare=harvestAccess(node('arvore'),new Inventory());const inv=new Inventory();inv.add('machado_madeira',1);expect(bare.allowed).toBe(true);expect(bare.seconds).toBe(harvestAccess(node('arvore'),inv).seconds*3);});
+ it.each(['pedra','carvao'])('requires a wooden pickaxe or better for %s',resource=>{expect(harvestAccess(node(resource),new Inventory()).allowed).toBe(false);const inv=new Inventory();inv.add('picareta_madeira',1);expect(harvestAccess(node(resource),inv).allowed).toBe(true);});
+ it.each(['ferro','quartzo'])('requires a stone pickaxe or better for %s',resource=>{const inv=new Inventory();inv.add('picareta_madeira',1);expect(harvestAccess(node(resource),inv).allowed).toBe(false);inv.add('picareta_pedra',1);expect(harvestAccess(node(resource),inv).allowed).toBe(true);});
+ it('consumes one durability per successful beat and breaks at zero',()=>{const inv=new Inventory();inv.add('machado_madeira',1);const slot=inv.slots[0];if(!slot)throw new Error('Missing tool');slot.dur=1;expect(harvestHit(node('arvore'),inv,1)?.broken).toBe(true);expect(inv.count('machado_madeira')).toBe(0);});
+ it('does not consume a node or durability with a full backpack',()=>{const inv=new Inventory();inv.add('machado_madeira',1);inv.add('pedra',80);const target=node('arvore');expect(harvestHit(target,inv,1)?.full).toBe(true);expect(target.hits).toBe(4);expect(inv.slots[0]?.dur).toBe(30);});
+ it('keeps harvesting axes separate from combat weapons',()=>{for(const def of ITEMS.filter(d=>d.ferramenta==='machado'))expect(def.tipo).toBe('ferramenta');});
+ it('heals exactly 50 and consumes one bandage',()=>{const s=new Survival(),p=player();s.inventory.add('bandagem',2);s.use(0,p,new Combat());expect(p.health).toBe(70);expect(s.inventory.count('bandagem')).toBe(1);expect(ITEM_BY_ID['bandagem']?.cura).toBe(50);});
+ it('caps bandage healing at 100 and does not consume at full health',()=>{const s=new Survival(),p={...player(),health:90};s.inventory.add('bandagem',2);s.use(0,p,new Combat());expect(p.health).toBe(100);s.use(0,p,new Combat());expect(s.inventory.count('bandagem')).toBe(1);});
+ it('uses a 900 second day and advances one day after 15 minutes',()=>{expect(DAY.duracao).toBe(900);expect(dayInfo(0).day).toBe(1);expect(dayInfo(900).day).toBe(2);expect(dayInfo(600).night).toBe(1);});
+ it('generates the same chunk and loot from the same seed',()=>{expect(generateChunk(20,20)).toEqual(generateChunk(20,20));expect(rollLoot('comum','spawn:chest',WORLD.seed)).toEqual(rollLoot('comum','spawn:chest',WORLD.seed));});
+ it('unloads distant chunks',()=>{const map=createTestMap();streamChunks(map,10240,10240,852,393,1);const first=[...map.chunks.keys()];streamChunks(map,13000,13000,852,393,1);expect(map.chunks.size).toBeLessThanOrEqual(25);expect(first.some(key=>map.chunks.has(key))).toBe(false);});
+ it('regrows exhausted resources only after their configured day delay',()=>{const map=createTestMap();map.changes['spawn:tree']={hits:0,exhaustedDay:1};streamChunks(map,10240,10240,852,393,3);expect(map.obstacles.find(o=>o.id==='spawn:tree')?.hits).toBe(0);streamChunks(map,10240,10240,852,393,4);expect(map.obstacles.find(o=>o.id==='spawn:tree')?.hits).toBe(6);});
+ it('prevents walking into water',()=>{const map=createTestMap();map.biome=(x)=>x>=10?'agua':'floresta';const p={x:0,y:0};moveOnLand(map,p,20,0,2);expect(p.x).toBe(0);});
+ it('reveals only visited cells rather than the whole map',()=>{const map=createTestMap();expect(map.explored.size).toBe(0);reveal(map,10240,10240);expect(map.explored.has('160,160')).toBe(true);expect(map.explored.has('10,10')).toBe(false);});
+ it('spawns ores more frequently in quarry than forest',()=>{for(const id of ['carvao','ferro','quartzo'])expect(BIOME_SPAWNS.pedreira[id]??0).toBeGreaterThan(BIOME_SPAWNS.floresta[id]??0);});
+ it('roundtrips position, inventory, time, exploration, chests and resource changes',()=>{const save:SavedGame={version:3,seed:WORLD.seed,player:{...player(),x:10280,y:10240},seconds:920,slots:[{item:'madeira',qtd:3},null,null,null,null],explored:['160,160'],revealedObjects:{},resources:{'spawn:tree':{hits:0,exhaustedDay:1}},chests:{'spawn:chest':[]},combat:{weaponIndex:0,mag:{},reserve:{},killed:2}};expect(writeGame(save)).toBe(true);expect(loadGame()).toEqual(save);localStorage.setItem(SAVE_KEY,'invalid');expect(loadGame()).toBeNull();});
+});
