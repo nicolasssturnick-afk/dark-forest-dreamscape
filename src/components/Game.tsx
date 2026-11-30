@@ -7,10 +7,10 @@ import { MANIFEST } from '@/game/config/manifest';
 import WorldMap from './WorldMap';
 function Icon({id}:{id:string}) {const def=MANIFEST[`icon_${id}`];return def?<img className="item-icon" src={def.url} alt=""/>:<span className="missing-icon">{id}.png</span>;}
 export default function Game() {
- const ref=useRef<HTMLCanvasElement>(null),eng=useRef<Engine|null>(null);
+ const ref=useRef<HTMLCanvasElement>(null),overlayRef=useRef<HTMLCanvasElement>(null),eng=useRef<Engine|null>(null);
  const [fps,setFps]=useState(0),[hud,setHud]=useState<HudState|null>(null),[showFps,setShowFps]=useState(false),[paused,setPaused]=useState(false),[resume,setResume]=useState(false);
  const [panel,setPanel]=useState<'bag'|'map'|'chest'|null>(null),[craft,setCraft]=useState(false),[selected,setSelected]=useState<number|null>(null);
- useEffect(()=>{if(!ref.current)return;const e=new Engine(ref.current);e.onFps=setFps;e.onHud=setHud;eng.current=e;setResume(e.hasSave);setShowFps(localStorage.getItem('df_fps')==='1');return()=>e.destroy();},[]);
+ useEffect(()=>{if(!ref.current||!overlayRef.current)return;const e=new Engine(ref.current,overlayRef.current);e.onFps=setFps;e.onHud=setHud;eng.current=e;setResume(e.hasSave);setShowFps(localStorage.getItem('df_fps')==='1');return()=>e.destroy();},[]);
  const e=eng.current;
  const stop=(event:React.PointerEvent)=>event.stopPropagation();
  const close=()=>{setPanel(null);if(eng.current){eng.current.paused=false;eng.current.survival.held=false;}setSelected(null);};
@@ -24,6 +24,7 @@ export default function Game() {
  const slot=selected!==null?hud?.slots[selected]:null,def=slot?ITEM_BY_ID[slot.item]:null;
  return <div className="game-root" onPointerDown={goFull}>
   <canvas ref={ref} className="game-canvas" aria-label="Project DarkFlorest" />
+  <canvas ref={overlayRef} className="game-canvas" style={{pointerEvents:'none'}} aria-hidden="true" />
   <div className="hud-bars">
    <div className="hud-bar"><div className="hud-fill hud-health" style={{width:`${(hud?.health??1)*100}%`}}/></div>
    <div className="hud-bar hud-bar-sm"><div className={`hud-fill hud-stamina ${hud?.exhausted?'hud-exhausted':''}`} style={{width:`${(hud?.stamina??1)*100}%`}}/></div>

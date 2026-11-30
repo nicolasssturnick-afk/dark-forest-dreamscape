@@ -1,9 +1,7 @@
-# Etapa 3 — Mundo
+# Conversão para Three.js
 
-- [ ] Mundo determinístico por regiões, água e biomas.
-- [ ] Sprites pintados, manifesto, profundidade e texturas.
-- [ ] Coleta, regeneração e efeitos de impacto.
-- [ ] Mochila, ferramentas, fabricação e baús.
-- [ ] Dia/noite, população de zumbis e mapa revelado.
-- [ ] Salvamento no navegador e Continuar.
-- [ ] Testes de regras e verificação do jogo em tela deitada.
+- [ ] Substituir somente a renderização Canvas 2D por uma cena Three.js.
+- [ ] Manter engine, combate, mapa, coleta, inventário, dia/noite, save e HUD inalterados.
+- [ ] Criar câmera perspectiva a 70°, iluminação e geometrias sólidas sem texturas.
+- [ ] Preservar animações, efeitos, tremida de câmera e dois analógicos.
+- [ ] Validar testes, tipo, navegador e captura em celular deitado.

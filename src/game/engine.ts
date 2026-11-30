@@ -1,9 +1,8 @@
 import { Camera } from "./camera";
 import { TouchInput, STICK_RADIUS } from "./input";
 import { createTestMap, resolveCollisions, streamChunks, moveOnLand, reveal, walkable } from "./map";
-import { drawWorld, drawFog, drawStick, drawPlayer } from "./render";
-import { drawLightMask, drawTorchGlow } from "./lighting";
-import { LIGHT, PLAYER } from "./config/player";
+import { WorldRenderer, drawStick } from "./render";
+import { PLAYER } from "./config/player";
 import { Combat } from "./combat";
 import { Survival } from "./survival";
 import { RESOURCES } from "./config/resources";
@@ -16,13 +15,8 @@ function context2d(canvas: HTMLCanvasElement) { const ctx = canvas.getContext("2
 export interface HudState { health: number; stamina: number; souls: number; weapon: string; ammo: number | null; reserve: number; mag: number; reloading: boolean; exhausted: boolean; dead: boolean; killed: number; day: number; phase: string; slots: (Slot | null)[]; target: string; progress: number; message: string; saved: boolean }
 
 export class Engine {
-  private ctx: CanvasRenderingContext2D;
-  private sharp = document.createElement("canvas");
-  private sctx = context2d(this.sharp);
-  private blur = document.createElement("canvas");
-  private bctx = context2d(this.blur);
-  private light = document.createElement("canvas");
-  private lctx = context2d(this.light);
+  private renderer: WorldRenderer;
+  private overlayCtx: CanvasRenderingContext2D;
   private cam = new Camera();
   private map = createTestMap();
   input: TouchInput;
@@ -44,8 +38,9 @@ export class Engine {
   onFps?: (fps: number) => void;
   private frames = 0; private fpsT = 0;
 
-  constructor(private canvas: HTMLCanvasElement) {
-    this.ctx = context2d(canvas);
+  constructor(private canvas: HTMLCanvasElement, private overlay: HTMLCanvasElement) {
+    this.renderer = new WorldRenderer(canvas);
+    this.overlayCtx = context2d(overlay);
     this.input = new TouchInput(canvas);
     this.reset();
     this.resize(); window.addEventListener("resize", this.resize);
@@ -81,14 +76,15 @@ export class Engine {
     const c = this.combat, w = c.weapon, p = this.player;
     return { health: p.health / PLAYER.maxHealth, stamina: p.stamina / PLAYER.maxStamina, souls: p.souls, weapon: w.nome, ammo: w.tipo === "fogo" ? c.mag[w.id] ?? 0 : null, reserve: c.reserve[w.id] ?? 0, mag: w.carregador ?? 0, reloading: c.reloadT > 0, exhausted: c.exhausted, dead: this.dead, killed: c.killed, day:this.survival.day.day, phase:this.survival.day.phase, slots:this.survival.inventory.slots.map(slot=>slot?{...slot}:null),target:this.survival.target ? 'hits' in this.survival.target ? `Coletar ${RESOURCES[this.survival.target.resource]?.nome ?? ''}` : 'Abrir baú' : '',progress:this.survival.progress,message:this.survival.messageT>0?this.survival.message:'',saved:this.saved };
   }
-  destroy() { cancelAnimationFrame(this.raf); window.removeEventListener("resize", this.resize); this.input.destroy(); window.removeEventListener("pagehide",this.save);document.removeEventListener("visibilitychange",this.onVisibility); }
+  destroy() { cancelAnimationFrame(this.raf); window.removeEventListener("resize", this.resize); this.input.destroy(); window.removeEventListener("pagehide",this.save);document.removeEventListener("visibilitychange",this.onVisibility);this.renderer.dispose(); }
 
   private resize = () => {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight), d = this.dpr;
-    for (const c of [this.canvas, this.sharp, this.light]) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+    this.renderer.resize(w, h, d);
+    this.overlay.width = Math.round(w * d); this.overlay.height = Math.round(h * d);
     this.canvas.style.width = w + "px"; this.canvas.style.height = h + "px";
-    this.blur.width = Math.max(1, Math.round(w / 6)); this.blur.height = Math.max(1, Math.round(h / 6));
-    this.cam.w = w; this.cam.h = h;
+    this.overlay.style.width = w + "px"; this.overlay.style.height = h + "px";
+    this.cam.w = w; this.cam.h = h; this.cam.resizeView(w, h);
   };
 
   private loop = (now: number) => {
@@ -136,44 +132,12 @@ export class Engine {
   private draw() {
     const d = this.dpr, { cam, map, player: p, t } = this;
     const shk = this.combat.shake, ox = (Math.random() - 0.5) * shk * 14, oy = (Math.random() - 0.5) * shk * 14;
-    cam.x += ox; cam.y += oy;
-    const s = this.sctx;
-    s.setTransform(d, 0, 0, d, 0, 0);
-    const actors = this.combat.enemies.map(enemy=>({y:enemy.y,draw:(ctx: CanvasRenderingContext2D)=>this.combat.draw(ctx,cam,enemy)}));
-    actors.push({y:p.y,draw:(ctx: CanvasRenderingContext2D)=>{ this.combat.drawWeapon(ctx,p,this.moving,"under");drawPlayer(ctx,p,this.moving,this.combat.hurt);if(this.survival.swing>0)this.survival.drawTool(ctx,p);else this.combat.drawWeapon(ctx,p,this.moving,"over"); }});
-    actors.push({y:Infinity,draw:(ctx: CanvasRenderingContext2D)=>this.combat.draw(ctx,cam,undefined,true)});
-    drawWorld(s,cam,map,p,t,actors);
-    drawTorchGlow(s, cam, map);
-    // camada borrada e escura (fora da luz)
-    this.bctx.imageSmoothingEnabled = true;
-    this.bctx.drawImage(this.sharp, 0, 0, this.blur.width, this.blur.height);
-    const c = this.ctx;
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.fillStyle = "#000"; c.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    c.imageSmoothingEnabled = true;
-    const night=this.survival.day.night;
-    c.globalAlpha = .82 * (1-night) + LIGHT.ambientVisibility * night;
-    c.drawImage(night<.05?this.sharp:this.blur, 0, 0, this.canvas.width, this.canvas.height);
-    c.globalAlpha = 1;
-    // camada nítida recortada pela luz
-    const l = this.lctx;
-    l.setTransform(1, 0, 0, 1, 0, 0); l.globalCompositeOperation = "source-over";
-    l.clearRect(0, 0, this.light.width, this.light.height);
-    l.setTransform(d, 0, 0, d, 0, 0);
-    drawLightMask(l, cam, p.x, p.y, p.angle, map, t, this.combat.lights());
-    l.setTransform(1, 0, 0, 1, 0, 0);
-    l.globalCompositeOperation = "source-in";
-    l.drawImage(this.sharp, 0, 0);
-    l.globalCompositeOperation = "source-over";
-    c.drawImage(this.light, 0, 0);
+    this.renderer.render(map, cam, p, this.combat, this.survival, this.moving, t, ox, oy);
+    const c = this.overlayCtx;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, this.overlay.width, this.overlay.height);
     c.setTransform(d, 0, 0, d, 0, 0);
-    if (night>0) {c.fillStyle=`rgba(15,25,42,${night*.13})`;c.fillRect(0,0,cam.w,cam.h);}
-    drawFog(c, cam, t);
-    this.survival.drawEffects(c,cam,p);
-    cam.x -= ox; cam.y -= oy;
-    // vinheta
     const v = c.createRadialGradient(cam.w / 2, cam.h / 2, Math.min(cam.w, cam.h) * 0.35, cam.w / 2, cam.h / 2, Math.max(cam.w, cam.h) * 0.7);
-    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.7)");
+    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,0.58)");
     c.fillStyle = v; c.fillRect(0, 0, cam.w, cam.h);
     if (this.combat.hurt > 0) { c.fillStyle = `rgba(140,0,0,${this.combat.hurt})`; c.fillRect(0, 0, cam.w, cam.h); }
     drawStick(c, this.input.move, 110, cam.h - 100, STICK_RADIUS);
