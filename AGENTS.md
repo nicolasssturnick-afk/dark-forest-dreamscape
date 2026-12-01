@@ -33,3 +33,5 @@ use the editor.
 - The world streams deterministic chunks and stores only mutable differences in a versioned browser save; this bounds memory while preserving exploration.
 - Sprite manifests hold image pointers, foot anchors and dimensions; world rendering sorts base positions so artwork and collision remain independent.
 - Survival interactions are isolated from combat and configured in src/game/config; tools never enter the combat weapon list.
+
+- Render-only terrain elevation and cached procedural surface maps live in the rendering layer; align visual feet to terrain without changing simulation coordinates or collisions.

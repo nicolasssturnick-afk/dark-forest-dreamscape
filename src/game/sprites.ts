@@ -1,4 +1,9 @@
 import {
+  BackSide,
+  CanvasTexture,
+  RepeatWrapping,
+  SRGBColorSpace,
+  MeshBasicMaterial,
   BoxGeometry,
   Color,
   ConeGeometry,
@@ -9,6 +14,9 @@ import {
   Object3D,
   SphereGeometry,
 } from "three";
+import { fbm, hash2 } from "./noise";
+import { quarryBlend, biomeAt } from "./map";
+import { WORLD } from "./config/world";
 import { MANIFEST } from "./config/manifest";
 
 const sharedMaterials = new Map<string, MeshStandardMaterial>();
@@ -24,6 +32,65 @@ export function solid(color: string, emissive = "#000000", emissiveIntensity = 0
     sharedMaterials.set(key, material);
   }
   return material;
+}
+
+export const SURFACE = {
+  dirt: "#827566", grass: "#737b5e", stone: "#889098", bark: "#81705e",
+};
+type Surface = keyof typeof SURFACE;
+const textureCache = new Map<Surface, { map: CanvasTexture; bump: CanvasTexture }>();
+/** CPU-generated, seamless maps: cached for the lifetime of the renderer. */
+export function surfaceTextures(kind: Surface) {
+  const cached = textureCache.get(kind);
+  if (cached) return cached;
+  const canvas = document.createElement("canvas"), bumpCanvas = document.createElement("canvas");
+  canvas.width = canvas.height = bumpCanvas.width = bumpCanvas.height = 256;
+  const ctx = canvas.getContext("2d"), bumpCtx = bumpCanvas.getContext("2d");
+  if (!ctx || !bumpCtx) throw new Error("Canvas procedural indisponível");
+  const image = ctx.createImageData(256, 256), heights = bumpCtx.createImageData(256, 256);
+  const base = new Color(SURFACE[kind]);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const grain = hash2(71, x, y), broad = fbm(53, x / 24, y / 24);
+    const cracks = Math.abs(Math.sin(x * .087 + Math.sin(y * .035) * 2.8) * Math.sin(y * .093 + Math.sin(x * .041) * 2));
+    const grooves = Math.pow(Math.abs(Math.sin(x * .27 + Math.sin(y * .032) * 2)), 9);
+    const relief = kind === "bark" ? .35 + broad * .3 + grooves * .3 : kind === "stone" ? (cracks < .045 ? .18 : .45 + broad * .35) : .35 + broad * .35 + grain * .3;
+    const light = .55 + relief * .65 + (kind === "dirt" && grain > .965 ? .25 : 0);
+    const i = (y * 256 + x) * 4;
+    // Color components above are linear; encode the painted map to sRGB.
+    const color = base.clone().multiplyScalar(light).convertLinearToSRGB();
+    image.data[i] = color.r * 255; image.data[i + 1] = color.g * 255; image.data[i + 2] = color.b * 255; image.data[i + 3] = 255;
+    heights.data[i] = heights.data[i + 1] = heights.data[i + 2] = relief * 255; heights.data[i + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0); bumpCtx.putImageData(heights, 0, 0);
+  const map = new CanvasTexture(canvas), bump = new CanvasTexture(bumpCanvas);
+  map.colorSpace = SRGBColorSpace;
+  for (const texture of [map, bump]) { texture.wrapS = texture.wrapT = RepeatWrapping; texture.anisotropy = 2; }
+  const result = { map, bump }; textureCache.set(kind, result); return result;
+}
+const texturedMaterials = new Map<string, MeshStandardMaterial>();
+export function textured(kind: Surface, color = "#ffffff") {
+  const key = `${kind}:${color}`;
+  let material = texturedMaterials.get(key);
+  if (!material) {
+    const textures = surfaceTextures(kind);
+    const tint = new Color(color).lerp(new Color("#dadbd0"), .4);
+    material = new MeshStandardMaterial({ color: tint, map: textures.map, bumpMap: textures.bump, bumpScale: kind === "bark" ? .65 : .35, roughness: .96, metalness: 0 });
+    texturedMaterials.set(key, material);
+  }
+  return material;
+}
+export function pathBlend(x: number, y: number) {
+  const noise = fbm(WORLD.seed + 211, x / 320, y / 320);
+  return 1 - Math.min(1, Math.abs(noise - .5) / .055);
+}
+export function terrainHeight(x: number, y: number) {
+  if (biomeAt(x, y) === "agua") return -10;
+  return (1 - pathBlend(x, y)) * (2 + fbm(WORLD.seed + 83, x / 170, y / 170) * 9 + quarryBlend(x, y) * 10);
+}
+export function disposeSurfaces() {
+  for (const pair of textureCache.values()) { pair.map.dispose(); pair.bump.dispose(); }
+  for (const material of texturedMaterials.values()) material.dispose();
+  textureCache.clear(); texturedMaterials.clear(); sharedMaterials.clear();
 }
 
 export interface WeaponModel {
@@ -149,6 +216,14 @@ export function createCharacterRig(skin: string, cloth: string): CharacterRig {
   weaponSocket.position.x = 24;
   rightArm.add(weaponSocket);
   group.add(body, head, leftLeg, rightLeg, leftArm, rightArm);
+  const outlineMaterial = new MeshBasicMaterial({ color: "#171b1c", side: BackSide });
+  group.traverse((object: Object3D) => {
+    if (!(object instanceof Mesh) || object.name === "outline") return;
+    const outline = new Mesh(object.geometry, outlineMaterial);
+    outline.scale.setScalar(1.045);
+    outline.name = "outline";
+    object.add(outline);
+  });
   body.castShadow = true;
   head.castShadow = true;
   return { group, body, head, leftArm, rightArm, leftLeg, rightLeg, weaponSocket, skinMaterial, clothMaterial, weaponId: "" };
@@ -158,7 +233,7 @@ export interface ChestRig { group: Group; lid: Group }
 
 export function createChestRig(): ChestRig {
   const group = new Group();
-  const wood = solid("#604126");
+  const wood = textured("bark", "#8b7761");
   const bands = solid("#302d29");
   const base = new Mesh(new BoxGeometry(36, 18, 25), wood);
   base.position.y = 9;

@@ -1,7 +1,6 @@
-# Conversão para Three.js
+# Melhoria visual procedural
 
-- [x] Substituir somente a renderização Canvas 2D por uma cena Three.js.
-- [x] Manter engine, combate, mapa, coleta, inventário, dia/noite, save e HUD inalterados.
-- [x] Criar câmera perspectiva a 70°, iluminação e geometrias sólidas sem texturas.
-- [x] Preservar animações, efeitos, tremida de câmera e dois analógicos.
-- [x] Validar testes, tipo, navegador e captura em celular deitado.
+- [ ] Relevo visual e texturas em cache, sem imagens ou dependências novas.
+- [ ] Árvores, pedreira, detalhes instanciados e água animada.
+- [ ] Personagens legíveis, olhos fixos, névoa distante e iluminação em 360°.
+- [ ] Verificar prévia em desktop/celular e preservar testes da lógica.

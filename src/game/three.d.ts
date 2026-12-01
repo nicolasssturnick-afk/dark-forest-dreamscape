@@ -1,4 +1,7 @@
 declare module "three" {
+  export type CanvasTexture = any; export const CanvasTexture: any;
+  export const BackSide: any; export const RepeatWrapping: any;
+  export type Fog = any; export const Fog: any;
   export type AmbientLight = any; export const AmbientLight: any;
   export type BoxGeometry = any; export const BoxGeometry: any;
   export type BufferGeometry = any; export const BufferGeometry: any;

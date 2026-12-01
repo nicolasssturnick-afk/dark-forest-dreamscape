@@ -29,12 +29,12 @@ import {
   WebGLRenderer,
 } from "three";
 import type { Camera } from "./camera";
-import { biomeAt, type GameMap, type Obstacle } from "./map";
+import { quarryBlend, biomeAt, type GameMap, type Obstacle } from "./map";
 import { WORLD } from "./config/world";
 import { EFFECTS } from "./config/animations";
-import { hash2 } from "./noise";
+import { fbm, hash2 } from "./noise";
 import { ITEM_BY_ID } from "./config/items";
-import { createCharacterRig, createChestRig, createWeaponModel, solid, type CharacterRig, type ChestRig } from "./sprites";
+import { createCharacterRig, createChestRig, createWeaponModel, solid, textured, surfaceTextures, terrainHeight, pathBlend, disposeSurfaces, type CharacterRig, type ChestRig } from "./sprites";
 import { LightingRig } from "./lighting";
 import type { Combat, Enemy, PlayerState } from "./combat";
 import type { Survival } from "./survival";
@@ -115,28 +115,31 @@ function makeBatch(scene: Scene, specs: PartSpec[], shadows = true) {
 }
 
 function treeSpecs(variant: string): PartSpec[] {
-  const trunk = solid(variant === "dead_tree" || variant === "broken_tree" ? "#493a2c" : "#503722");
+  const trunk = textured("bark", "#8a7b65");
   if (variant === "pine") {
     return [
-      part(new CylinderGeometry(4, 6, 48, 7), trunk, [0, 24, 0]),
-      part(new ConeGeometry(25, 48, 8), solid("#263b29"), [0, 55, 0]),
-      part(new ConeGeometry(20, 42, 8), solid("#304632"), [0, 76, 0]),
-      part(new ConeGeometry(14, 34, 7), solid("#354b35"), [0, 94, 0]),
+      part(new CylinderGeometry(3, 7, 48, 9), trunk, [0, 24, 0]),
+      part(new ConeGeometry(25, 48, 8), textured("grass", "#263b29"), [0, 55, 0]),
+      part(new ConeGeometry(20, 42, 8), textured("grass", "#304632"), [0, 76, 0]),
+      part(new ConeGeometry(14, 34, 7), textured("grass", "#354b35"), [0, 94, 0]),
     ];
   }
   if (variant === "dead_tree" || variant === "broken_tree") {
     const height = variant === "broken_tree" ? 47 : 67;
     return [
-      part(new CylinderGeometry(3.5, 6, height, 7), trunk, [0, height / 2, 0]),
+      part(new CylinderGeometry(2.5, 7, height, 9), trunk, [0, height / 2, 0]),
       part(new CylinderGeometry(2, 3.5, 34, 6), trunk, [9, height * 0.67, 0], [1, 1, 1], [0, 0, -0.85]),
       part(new CylinderGeometry(1.5, 3, 28, 6), trunk, [-8, height * 0.78, 3], [1, 1, 1], [0.35, 0, 0.9]),
     ];
   }
   return [
-    part(new CylinderGeometry(4.5, 7, 49, 8), trunk, [0, 24.5, 0]),
-    part(new SphereGeometry(23, 9, 7), solid("#30452d"), [-9, 58, 1], [1.05, 0.9, 1]),
-    part(new SphereGeometry(25, 9, 7), solid("#3a5033"), [10, 63, 0], [1, 0.9, 1]),
-    part(new SphereGeometry(21, 8, 6), solid("#42573a"), [0, 80, -3], [1, 0.85, 1]),
+    part(new CylinderGeometry(3.5, 8, 49, 9), trunk, [0, 24.5, 0], [1, 1, 1], [0.05, 0, -0.12]),
+    part(new CylinderGeometry(2, 4, 32, 7), trunk, [8, 46, 0], [1, 1, 1], [0, 0, -0.65]),
+    part(new SphereGeometry(23, 9, 7), textured("grass", "#30452d"), [-9, 58, 1], [1.05, 0.9, 1]),
+    part(new SphereGeometry(25, 9, 7), textured("grass", "#3a5033"), [10, 63, 0], [1, 0.9, 1]),
+    part(new SphereGeometry(13, 8, 6), textured("grass", "#6b5444"), [-23, 53, 8], [1.1, .65, 1]),
+    part(new SphereGeometry(15, 8, 6), textured("grass", "#536047"), [23, 70, -10], [1, .75, 1]),
+    part(new SphereGeometry(21, 8, 6), textured("grass", "#42573a"), [0, 80, -3], [1, 0.85, 1]),
   ];
 }
 
@@ -146,9 +149,9 @@ function rockSpecs(variant: string): PartSpec[] {
     coal: ["#393a38", "#111312"], iron: ["#514943", "#b06c48"], quartz: ["#55565a", "#d9dde2"],
   };
   const [base, vein] = colors[variant] ?? ["#55564f", "#686961"];
-  const specs = [part(new DodecahedronGeometry(18, 0), solid(base), [0, 13, 0], [1.15, 0.8, 1])];
+  const specs = [part(new DodecahedronGeometry(18, 1), textured("stone", base), [0, 13, 0], [1.15, 0.8, 1])];
   if (variant === "coal" || variant === "iron" || variant === "quartz") {
-    specs.push(part(new IcosahedronGeometry(6, 0), solid(vein, vein, variant === "quartz" ? 0.18 : 0), [7, 23, 3], [1.1, 0.55, 0.8]));
+    specs.push(part(new IcosahedronGeometry(6, 0), textured("stone", vein), [7, 23, 3], [1.1, 0.55, 0.8]));
   }
   return specs;
 }
@@ -158,8 +161,8 @@ function createBatches(scene: Scene) {
   for (const id of ["oak", "pine", "dead_tree", "broken_tree"]) batches.set(id, makeBatch(scene, treeSpecs(id)));
   for (const id of ["rock", "rock_alt", "coal", "iron", "quartz"]) batches.set(id, makeBatch(scene, rockSpecs(id)));
   batches.set("shrub", makeBatch(scene, [
-    part(new SphereGeometry(14, 8, 6), solid("#35482e"), [-6, 12, 0], [1, 0.8, 1]),
-    part(new SphereGeometry(13, 8, 6), solid("#405337"), [7, 13, 2], [1, 0.85, 1]),
+    part(new SphereGeometry(14, 8, 6), textured("grass", "#35482e"), [-6, 12, 0], [1, 0.8, 1]),
+    part(new SphereGeometry(13, 8, 6), textured("grass", "#405337"), [7, 13, 2], [1, 0.85, 1]),
   ]));
   batches.set("shrub_dry", makeBatch(scene, [
     part(new ConeGeometry(13, 25, 7), solid("#5a5035"), [0, 12, 0]),
@@ -179,6 +182,18 @@ function createBatches(scene: Scene) {
   batches.set("detail:leaves", makeBatch(scene, [part(new ConeGeometry(8, 2.5, 7), solid("#4a4a30"), [0, 1, 0])], false));
   batches.set("detail:twigs", makeBatch(scene, [part(new CylinderGeometry(1, 1.4, 18, 5), solid("#62503a"), [0, 2, 0], [1, 1, 1], [Math.PI / 2, 0, 0.5])], false));
   batches.set("detail:bones", makeBatch(scene, [part(new CylinderGeometry(1.5, 1.5, 16, 6), solid("#b0aa92"), [0, 2, 0], [1, 1, 1], [Math.PI / 2, 0, 0.8])], false));
+  batches.set("detail:pebbles", makeBatch(scene, [
+    part(new DodecahedronGeometry(3, 0), textured("stone"), [0, 2, 0], [1.4, .65, 1]),
+    part(new DodecahedronGeometry(2, 0), textured("stone", "#737b71"), [5, 1, 3]),
+  ], false));
+  batches.set("detail:log", makeBatch(scene, [
+    part(new CylinderGeometry(4, 5, 48, 8), textured("bark"), [0, 5, 0], [1, 1, 1], [0, 0, Math.PI / 2]),
+  ], false));
+  batches.set("quarry:block", makeBatch(scene, [
+    part(new BoxGeometry(25, 24, 22, 2, 2, 2), textured("stone"), [0, 12, 0]),
+    part(new DodecahedronGeometry(7, 0), textured("stone", "#6b736d"), [18, 4, 8]),
+  ], false));
+  batches.set("water:foam", makeBatch(scene, [part(new RingGeometry(17, 20, 16), new MeshStandardMaterial({ color: "#879a97", transparent: true, opacity: .28, depthWrite: false, side: DoubleSide, roughness: .65 }), [0, 0, 0], [1, 1, 1], [-Math.PI / 2, 0, 0])], false));
   return batches;
 }
 
@@ -210,9 +225,11 @@ export class WorldRenderer {
   private readonly lighting: LightingRig;
   private readonly batches: Map<string, InstanceBatch>;
   private readonly ground = new Map<string, Mesh>();
-  private groundSignature = "";
   private readonly groundMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
-  private readonly playerRig = createCharacterRig("#78644d", "#40392e");
+  private readonly waterMaterial = new MeshStandardMaterial({ color: "#314b50", roughness: .28, metalness: .28, transparent: true, opacity: .87 });
+  private readonly water = new Map<string, Mesh>();
+  private readonly waterTime = { value: 0 };
+  private readonly playerRig = createCharacterRig("#baab8c", "#8c8975");
   private readonly enemies = new Map<Enemy, CharacterRig>();
   private readonly chests = new Map<string, ChestRig>();
   private readonly torches: Group[] = [];
@@ -239,6 +256,28 @@ export class WorldRenderer {
     this.scene.background = new Color("#263129");
     this.lighting = new LightingRig(this.scene);
     this.batches = createBatches(this.scene);
+    const dirt = surfaceTextures("dirt"), grass = surfaceTextures("grass"), stone = surfaceTextures("stone");
+    this.groundMaterial.map = dirt.map;
+    this.groundMaterial.bumpMap = dirt.bump;
+    this.groundMaterial.bumpScale = .3;
+    this.groundMaterial.onBeforeCompile = (shader: any) => {
+      shader.uniforms["grassMap"] = { value: grass.map };
+      shader.uniforms["stoneMap"] = { value: stone.map };
+      shader.vertexShader = "varying vec3 terrainPosition;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nterrainPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      shader.fragmentShader = "varying vec3 terrainPosition; uniform sampler2D grassMap; uniform sampler2D stoneMap;\n" + shader.fragmentShader.replace("#include <map_fragment>", `
+        vec2 uvGround = terrainPosition.xz / 120.0;
+        vec4 dirtColor = texture2D(map, uvGround);
+        vec4 grassColor = texture2D(grassMap, uvGround);
+        vec4 stoneColor = texture2D(stoneMap, uvGround);
+        float rocky = smoothstep(11.0, 20.0, terrainPosition.y);
+        float grassy = smoothstep(1.0, 8.0, terrainPosition.y);
+        diffuseColor *= mix(mix(dirtColor, grassColor, grassy), stoneColor, rocky);
+      `);
+    };
+    this.waterMaterial.onBeforeCompile = (shader: any) => {
+      shader.uniforms["waterTime"] = this.waterTime;
+      shader.vertexShader = "uniform float waterTime;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y += sin(position.x * .055 + waterTime * 1.6) * .65 + cos(position.z * .08 + waterTime) * .45;");
+    };
     this.scene.add(this.playerRig.group);
     const healMaterial = solid("#b8d7aa", "#6b9d61", 0.5);
     const h1 = new Mesh(new BoxGeometry(18, 5, 5), healMaterial);
@@ -249,7 +288,7 @@ export class WorldRenderer {
   }
 
   resize(w: number, h: number, dpr: number) {
-    this.gl.setPixelRatio(dpr);
+    this.gl.setPixelRatio(Math.min(2, dpr));
     this.gl.setSize(w, h, false);
   }
 
@@ -265,6 +304,7 @@ export class WorldRenderer {
     shakeY: number,
   ) {
     cam.syncView(shakeX, shakeY);
+    this.waterTime.value = t;
     this.syncGround(map);
     this.syncResources(map, cam, t);
     this.syncChests(map);
@@ -278,34 +318,43 @@ export class WorldRenderer {
   }
 
   private syncGround(map: GameMap) {
-    const signature = [...map.chunks.keys()].sort().join("|");
-    if (signature === this.groundSignature) return;
-    this.groundSignature = signature;
-    for (const mesh of this.ground.values()) { this.scene.remove(mesh); mesh.geometry.dispose(); }
-    this.ground.clear();
+    const active = new Set(map.chunks.keys());
+    for (const [key, mesh] of this.ground) if (!active.has(key)) {
+      this.scene.remove(mesh); mesh.geometry.dispose(); this.ground.delete(key);
+      const water = this.water.get(key);
+      if (water) { this.scene.remove(water); water.geometry.dispose(); this.water.delete(key); }
+    }
     for (const chunk of map.chunks.values()) {
-      const segments = 12;
+      if (this.ground.has(chunk.key)) continue;
+      const segments = 24, step = WORLD.chunkSize / segments;
       const geometry = new PlaneGeometry(WORLD.chunkSize, WORLD.chunkSize, segments, segments);
       geometry.rotateX(-Math.PI / 2);
-      const positions = geometry.getAttribute("position");
-      const colors = new Float32Array(positions.count * 3);
-      const color = new Color();
+      const positions = geometry.getAttribute("position"), uvs = geometry.getAttribute("uv");
+      const colors = new Float32Array(positions.count * 3), color = new Color();
+      const waterVertices: number[] = [];
       for (let i = 0; i < positions.count; i++) {
-        const wx = chunk.x + WORLD.chunkSize / 2 + positions.getX(i);
-        const wy = chunk.y + WORLD.chunkSize / 2 + positions.getZ(i);
-        const biome = biomeAt(wx, wy);
-        const palette = biome === "agua" ? WORLD.cores.agua : biome === "pedreira" ? WORLD.cores.pedreira : WORLD.cores.floresta;
-        const h = hash2(WORLD.seed + 17, Math.round(wx), Math.round(wy));
-        color.set(palette[Math.min(palette.length - 1, Math.floor(h * palette.length))] ?? palette[0] ?? "#1c2216");
-        color.multiplyScalar(1.35 + h * 0.45);
+        const wx = chunk.x + WORLD.chunkSize / 2 + positions.getX(i), wy = chunk.y + WORLD.chunkSize / 2 + positions.getZ(i);
+        positions.setY(i, terrainHeight(wx, wy));
+        uvs.setXY(i, wx / 120, wy / 120);
+        const q = quarryBlend(wx, wy), path = pathBlend(wx, wy);
+        color.set(q > .5 ? "#9aa19b" : path > .3 ? "#b6aa93" : "#8c9779");
+        color.multiplyScalar(.8 + hash2(17, Math.round(wx), Math.round(wy)) * .25);
         colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
       }
-      geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+      for (let x = 0; x < segments; x++) for (let y = 0; y < segments; y++) {
+        const wx = chunk.x + x * step, wy = chunk.y + y * step;
+        if (biomeAt(wx + step / 2, wy + step / 2) !== "agua") continue;
+        waterVertices.push(wx, -5, wy, wx, -5, wy + step, wx + step, -5, wy, wx + step, -5, wy, wx, -5, wy + step, wx + step, -5, wy + step);
+      }
+      geometry.setAttribute("color", new Float32BufferAttribute(colors, 3)); geometry.computeVertexNormals();
       const mesh = new Mesh(geometry, this.groundMaterial);
-      mesh.position.set(chunk.x + WORLD.chunkSize / 2, -2, chunk.y + WORLD.chunkSize / 2);
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-      this.ground.set(chunk.key, mesh);
+      mesh.position.set(chunk.x + WORLD.chunkSize / 2, 0, chunk.y + WORLD.chunkSize / 2); mesh.receiveShadow = true;
+      this.scene.add(mesh); this.ground.set(chunk.key, mesh);
+      if (waterVertices.length) {
+        const waterGeometry = new BufferGeometry();
+        waterGeometry.setAttribute("position", new Float32BufferAttribute(waterVertices, 3)); waterGeometry.computeVertexNormals();
+        const waterMesh = new Mesh(waterGeometry, this.waterMaterial); this.scene.add(waterMesh); this.water.set(chunk.key, waterMesh);
+      }
     }
   }
 
@@ -320,7 +369,7 @@ export class WorldRenderer {
       const batch = this.batches.get(id);
       if (!batch) continue;
       const baseScale = o.kind === "tree" ? o.r / 22 : o.resource === "graveto" ? o.r / 9 : o.resource === "arbusto" ? o.r / 15 : o.r / 18;
-      this.position.set(o.x, o.kind === "tree" && o.hits <= 0 ? 0 : 0, o.y);
+      this.position.set(o.x, terrainHeight(o.x, o.y), o.y);
       const fall = o.kind === "tree" && o.hits <= 0 && o.fall < EFFECTS.tombar ? o.fall / EFFECTS.tombar * 1.35 : 0;
       const sway = o.hits > 0 && o.kind === "tree" ? Math.sin(t * 1.2 + o.seed * 9) * 0.012 : 0;
       this.quaternion.setFromEuler(new Euler(fall, o.seed * Math.PI * 2, sway));
@@ -329,14 +378,32 @@ export class WorldRenderer {
       batch.add(this.baseMatrix, o.flash);
     }
     for (const g of map.grass) {
-      if (Math.hypot(g.x - cam.x, g.y - cam.y) > 760) continue;
+      if (Math.hypot(g.x - cam.x, g.y - cam.y) > 600) continue;
       const batch = this.batches.get(`detail:${g.sprite}`);
       if (!batch) continue;
-      this.position.set(g.x, 0, g.y);
+      this.position.set(g.x, terrainHeight(g.x, g.y), g.y);
       this.quaternion.setFromEuler(new Euler(0, g.x * 0.17, Math.sin(t * 0.8 + g.x) * 0.025));
       this.scale.setScalar(g.s);
       this.baseMatrix.compose(this.position, this.quaternion, this.scale);
       batch.add(this.baseMatrix);
+      const variation = hash2(311, Math.round(g.x), Math.round(g.y));
+      const pebble = this.batches.get(variation < .12 ? "detail:log" : "detail:pebbles");
+      this.position.set(g.x + 11, terrainHeight(g.x + 11, g.y + 8), g.y + 8);
+      this.baseMatrix.compose(this.position, this.quaternion, this.scale); pebble?.add(this.baseMatrix);
+      if (quarryBlend(g.x, g.y) > .58 && variation > .38) {
+        const block = this.batches.get("quarry:block");
+        for (let level = 0; level < 1 + Math.floor(variation * 3); level++) {
+          this.position.set(g.x, terrainHeight(g.x, g.y) + level * 21 * g.s, g.y);
+          this.scale.set(g.s * (1.1 - level * .12), g.s, g.s * (1.1 - level * .12));
+          this.baseMatrix.compose(this.position, this.quaternion, this.scale); block?.add(this.baseMatrix);
+        }
+      }
+    }
+    for (const o of map.obstacles) {
+      if (o.kind !== "rock" || Math.hypot(o.x - cam.x, o.y - cam.y) > 600) continue;
+      if (biomeAt(o.x + 25, o.y) !== "agua" && biomeAt(o.x, o.y + 25) !== "agua") continue;
+      this.position.set(o.x, -3.7, o.y); this.quaternion.setFromEuler(new Euler()); this.scale.setScalar(.85 + Math.sin(t + o.seed * 8) * .08);
+      this.baseMatrix.compose(this.position, this.quaternion, this.scale); this.batches.get("water:foam")?.add(this.baseMatrix);
     }
     for (const batch of this.batches.values()) batch.end();
   }
@@ -347,7 +414,7 @@ export class WorldRenderer {
     for (const chest of map.chests) {
       let rig = this.chests.get(chest.id);
       if (!rig) { rig = createChestRig(); this.chests.set(chest.id, rig); this.scene.add(rig.group); }
-      rig.group.position.set(chest.x, 0, chest.y);
+      rig.group.position.set(chest.x, terrainHeight(chest.x, chest.y), chest.y);
       rig.group.rotation.y = chest.tipo === "medio" ? 0.35 : -0.15;
       rig.lid.rotation.x = -chest.open * 1.45;
     }
@@ -365,7 +432,7 @@ export class WorldRenderer {
       group.add(pole, flame);
       return group;
     }, (group, torch, index) => {
-      group.position.set(torch.x, 0, torch.y);
+      group.position.set(torch.x, terrainHeight(torch.x, torch.y), torch.y);
       const flame = group.getObjectByName("flame");
       flame?.scale.set(1 + Math.sin(t * 13 + index) * 0.08, 1 + Math.sin(t * 11 + index) * 0.13, 1);
     });
@@ -382,12 +449,12 @@ export class WorldRenderer {
   private updatePlayer(p: PlayerState, combat: Combat, survival: Survival, moving: number) {
     const rig = this.playerRig;
     const walk = Math.sin(p.walk) * moving;
-    rig.group.position.set(p.x, Math.abs(Math.sin(p.walk)) * moving * 1.2, p.y);
+    rig.group.position.set(p.x, terrainHeight(p.x, p.y) + Math.abs(Math.sin(p.walk)) * moving * 1.2, p.y);
     rig.group.rotation.y = -p.angle;
     rig.leftLeg.rotation.z = walk * 0.55;
     rig.rightLeg.rotation.z = -walk * 0.55;
-    rig.skinMaterial.color.set(combat.hurt > 0.15 ? "#b04030" : "#78644d");
-    rig.clothMaterial.color.set(combat.hurt > 0.15 ? "#792b25" : "#40392e");
+    rig.skinMaterial.color.set(combat.hurt > 0.15 ? "#b04030" : "#baab8c");
+    rig.clothMaterial.color.set(combat.hurt > 0.15 ? "#792b25" : "#8c8975");
 
     const harvesting = survival.swing > 0;
     this.setWeapon(rig, harvesting ? survival.tool ?? "hand" : combat.weapon.id);
@@ -433,11 +500,16 @@ export class WorldRenderer {
       let rig = this.enemies.get(enemy);
       if (!rig) {
         rig = createCharacterRig(enemy.def.corPele, enemy.def.corRoupa);
+        const eyeMaterial = new MeshBasicMaterial({ color: Math.random() < .5 ? "#82f58b" : "#ff6057", fog: false, toneMapped: false });
+        for (const z of [-3.6, 3.6]) {
+          const eye = new Mesh(new SphereGeometry(1.7, 6, 4), eyeMaterial);
+          eye.position.set(7.4, 2, z); rig.head.add(eye);
+        }
         this.enemies.set(enemy, rig);
         this.scene.add(rig.group);
       }
       const lunge = enemy.atk > enemy.def.intervaloAtaque - 0.2 ? 7 : 0;
-      rig.group.position.set(enemy.x + Math.cos(enemy.angle) * lunge, 0, enemy.y + Math.sin(enemy.angle) * lunge);
+      rig.group.position.set(enemy.x + Math.cos(enemy.angle) * lunge, terrainHeight(enemy.x, enemy.y), enemy.y + Math.sin(enemy.angle) * lunge);
       rig.group.rotation.y = -enemy.angle;
       const walk = Math.sin(enemy.walk);
       rig.leftLeg.rotation.z = walk * 0.5;
@@ -446,8 +518,8 @@ export class WorldRenderer {
       rig.rightArm.rotation.z = walk * 0.12;
       rig.leftArm.rotation.y = -0.12;
       rig.rightArm.rotation.y = 0.12;
-      rig.skinMaterial.color.set(enemy.flash > 0 ? "#f4ead8" : enemy.def.corPele);
-      rig.clothMaterial.color.set(enemy.flash > 0 ? "#ffffff" : enemy.def.corRoupa);
+      rig.skinMaterial.color.set(enemy.flash > 0 ? "#f4ead8" : enemy.def.corPele).lerp(new Color("#c0c5ad"), .32);
+      rig.clothMaterial.color.set(enemy.flash > 0 ? "#ffffff" : enemy.def.corRoupa).lerp(new Color("#8e998b"), .25);
     }
   }
 
@@ -527,6 +599,8 @@ export class WorldRenderer {
       }
     });
     this.groundMaterial.dispose();
+    this.waterMaterial.dispose();
+    disposeSurfaces();
     this.gl.dispose();
     this.canvas.removeAttribute("data-scene-ready");
   }

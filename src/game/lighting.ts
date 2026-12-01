@@ -2,7 +2,7 @@ import {
   AmbientLight,
   Color,
   DirectionalLight,
-  FogExp2,
+  Fog,
   HemisphereLight,
   PointLight,
   Scene,
@@ -12,17 +12,17 @@ import { LIGHT } from "./config/player";
 import type { GameMap } from "./map";
 
 const DAY_SKY = new Color("#53605a");
-const NIGHT_SKY = new Color("#071019");
+const NIGHT_SKY = new Color("#687580");
 const DAY_GROUND = new Color("#26291f");
-const NIGHT_GROUND = new Color("#090d12");
+const NIGHT_GROUND = new Color("#303a3d");
 
 /** Luzes reais da cena; nenhuma máscara ou textura é usada. */
 export class LightingRig {
   private readonly ambient = new AmbientLight("#9aa28e", 0.28);
   private readonly hemisphere = new HemisphereLight(DAY_SKY, DAY_GROUND, 1.15);
   private readonly sun = new DirectionalLight("#d8d2b5", 2.1);
-  private readonly flashlight = new SpotLight("#f1e5bd", 52000, LIGHT.flashlightRange, LIGHT.flashlightAngle / 2, 0.72, 1.25);
-  private readonly aura = new PointLight("#c8d0b5", 520, LIGHT.playerAura * 1.8, 1.4);
+  private readonly flashlight = new SpotLight("#f1e5bd", 52000, Math.max(600, LIGHT.flashlightRange * 1.65), LIGHT.flashlightAngle / 2, 0.72, 1.25);
+  private readonly aura = new PointLight("#c8d0b5", 520, Math.max(400, LIGHT.playerAura * 3), 1.4);
   private readonly muzzle = new PointLight("#ffb33f", 0, 190, 1.4);
   private readonly torchLights: PointLight[] = [];
 
@@ -53,7 +53,7 @@ export class LightingRig {
       this.muzzle,
       ...this.torchLights,
     );
-    scene.fog = new FogExp2("#101813", 0.00125);
+    scene.fog = new Fog("#182219", 760, 1400);
   }
 
   update(
@@ -63,8 +63,8 @@ export class LightingRig {
     night: number,
     extra: { x: number; y: number; r: number }[],
   ) {
-    this.ambient.intensity = 0.48 - night * 0.28;
-    this.hemisphere.intensity = 1.55 - night * 1.15;
+    this.ambient.intensity = 0.65 - night * 0.18;
+    this.hemisphere.intensity = 1.7 - night * 0.65;
     this.hemisphere.color.copy(DAY_SKY).lerp(NIGHT_SKY, night);
     this.hemisphere.groundColor.copy(DAY_GROUND).lerp(NIGHT_GROUND, night);
     this.sun.intensity = 2.4 - night * 2;
@@ -72,14 +72,14 @@ export class LightingRig {
     this.sun.position.set(p.x + 180, 420, p.y + 160);
     this.sun.target.position.set(p.x, 0, p.y);
 
-    this.flashlight.intensity = 17000 + night * 48000;
+    this.flashlight.intensity = 52000 + night * 65000;
     this.flashlight.position.set(p.x, 38, p.y);
     this.flashlight.target.position.set(
       p.x + Math.cos(p.angle) * 150,
       2,
       p.y + Math.sin(p.angle) * 150,
     );
-    this.aura.intensity = 300 + night * 520;
+    this.aura.intensity = 1100 + night * 900;
     this.aura.position.set(p.x, 24, p.y);
 
     const flash = extra[0];
@@ -101,9 +101,10 @@ export class LightingRig {
     }
 
     const fog = this.scene.fog;
-    if (fog instanceof FogExp2) {
+    if (fog instanceof Fog) {
       fog.color.set("#182219").lerp(new Color("#070e16"), night);
-      fog.density = 0.00105 + night * 0.00115;
+      fog.near = 760;
+      fog.far = 1400 - night * 100;
     }
     if (this.scene.background instanceof Color) this.scene.background.set("#263129").lerp(new Color("#050a10"), night);
   }
