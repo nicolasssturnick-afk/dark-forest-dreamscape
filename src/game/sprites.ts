@@ -1,6 +1,7 @@
 import {
   BackSide,
   CanvasTexture,
+  TextureLoader,
   RepeatWrapping,
   SRGBColorSpace,
   MeshBasicMaterial,
@@ -18,6 +19,14 @@ import { fbm, hash2 } from "./noise";
 import { quarryBlend, biomeAt } from "./map";
 import { WORLD } from "./config/world";
 import { MANIFEST } from "./config/manifest";
+import texDirt from "../assets/textures/ground_dirt.png.asset.json";
+import texForest from "../assets/textures/ground_forest.png.asset.json";
+import texLeaves from "../assets/textures/ground_leaves.png.asset.json";
+import texRocky from "../assets/textures/ground_stone.png.asset.json";
+import texMud from "../assets/textures/ground_mud.png.asset.json";
+import texBark from "../assets/textures/bark.png.asset.json";
+import texFoliage from "../assets/textures/foliage.png.asset.json";
+import texRock from "../assets/textures/rock_face.png.asset.json";
 
 const sharedMaterials = new Map<string, MeshStandardMaterial>();
 
@@ -36,7 +45,14 @@ export function solid(color: string, emissive = "#000000", emissiveIntensity = 0
 
 export const SURFACE = {
   dirt: "#827566", grass: "#737b5e", stone: "#889098", bark: "#81705e",
+  forest: "#737b5e", leaves: "#7e6650", rocky: "#80868a", mud: "#6e665c",
 };
+/** Painted textures cut from the user's reference atlas (colour maps); bump stays procedural. */
+const PAINTED: Record<Surface, string> = {
+  dirt: texDirt.url, grass: texFoliage.url, stone: texRock.url, bark: texBark.url,
+  forest: texForest.url, leaves: texLeaves.url, rocky: texRocky.url, mud: texMud.url,
+};
+let loader: TextureLoader | null = null;
 type Surface = keyof typeof SURFACE;
 const textureCache = new Map<Surface, { map: CanvasTexture; bump: CanvasTexture }>();
 /** CPU-generated, seamless maps: cached for the lifetime of the renderer. */
@@ -62,7 +78,8 @@ export function surfaceTextures(kind: Surface) {
     heights.data[i] = heights.data[i + 1] = heights.data[i + 2] = relief * 255; heights.data[i + 3] = 255;
   }
   ctx.putImageData(image, 0, 0); bumpCtx.putImageData(heights, 0, 0);
-  const map = new CanvasTexture(canvas), bump = new CanvasTexture(bumpCanvas);
+  loader ??= new TextureLoader();
+  const map = loader.load(PAINTED[kind]), bump = new CanvasTexture(bumpCanvas);
   map.colorSpace = SRGBColorSpace;
   for (const texture of [map, bump]) { texture.wrapS = texture.wrapT = RepeatWrapping; texture.anisotropy = 2; }
   const result = { map, bump }; textureCache.set(kind, result); return result;
@@ -73,7 +90,7 @@ export function textured(kind: Surface, color = "#ffffff") {
   let material = texturedMaterials.get(key);
   if (!material) {
     const textures = surfaceTextures(kind);
-    const tint = new Color(color).lerp(new Color("#dadbd0"), .4);
+    const tint = new Color(color).lerp(new Color("#ffffff"), .72);
     material = new MeshStandardMaterial({ color: tint, map: textures.map, bumpMap: textures.bump, bumpScale: kind === "bark" ? .65 : .35, roughness: .96, metalness: 0 });
     texturedMaterials.set(key, material);
   }

@@ -35,3 +35,4 @@ use the editor.
 - Survival interactions are isolated from combat and configured in src/game/config; tools never enter the combat weapon list.
 
 - Render-only terrain elevation and cached procedural surface maps live in the rendering layer; align visual feet to terrain without changing simulation coordinates or collisions.
+- Terrain/material colour maps come from the user-supplied atlas crops in src/assets/textures (bump stays procedural); ground zones (forest/stone/shore mud/path) are a per-vertex attribute so biomes read distinctly.

@@ -226,7 +226,7 @@ export class WorldRenderer {
   private readonly batches: Map<string, InstanceBatch>;
   private readonly ground = new Map<string, Mesh>();
   private readonly groundMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
-  private readonly waterMaterial = new MeshStandardMaterial({ color: "#314b50", roughness: .28, metalness: .28, transparent: true, opacity: .87 });
+  private readonly waterMaterial = new MeshStandardMaterial({ color: "#243a3e", roughness: .18, metalness: .35, transparent: true, opacity: .8 });
   private readonly water = new Map<string, Mesh>();
   private readonly waterTime = { value: 0 };
   private readonly playerRig = createCharacterRig("#baab8c", "#8c8975");
@@ -256,22 +256,27 @@ export class WorldRenderer {
     this.scene.background = new Color("#263129");
     this.lighting = new LightingRig(this.scene);
     this.batches = createBatches(this.scene);
-    const dirt = surfaceTextures("dirt"), grass = surfaceTextures("grass"), stone = surfaceTextures("stone");
+    const dirt = surfaceTextures("dirt"), forest = surfaceTextures("forest"), leaves = surfaceTextures("leaves"), rocky = surfaceTextures("rocky"), mud = surfaceTextures("mud");
     this.groundMaterial.map = dirt.map;
     this.groundMaterial.bumpMap = dirt.bump;
     this.groundMaterial.bumpScale = .3;
     this.groundMaterial.onBeforeCompile = (shader: any) => {
-      shader.uniforms["grassMap"] = { value: grass.map };
-      shader.uniforms["stoneMap"] = { value: stone.map };
-      shader.vertexShader = "varying vec3 terrainPosition;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nterrainPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-      shader.fragmentShader = "varying vec3 terrainPosition; uniform sampler2D grassMap; uniform sampler2D stoneMap;\n" + shader.fragmentShader.replace("#include <map_fragment>", `
-        vec2 uvGround = terrainPosition.xz / 120.0;
+      shader.uniforms["forestMap"] = { value: forest.map };
+      shader.uniforms["leavesMap"] = { value: leaves.map };
+      shader.uniforms["rockyMap"] = { value: rocky.map };
+      shader.uniforms["mudMap"] = { value: mud.map };
+      shader.vertexShader = "attribute vec4 zone; varying vec4 vZone; varying vec3 terrainPosition;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nvZone = zone; terrainPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      shader.fragmentShader = "varying vec4 vZone; varying vec3 terrainPosition; uniform sampler2D forestMap; uniform sampler2D leavesMap; uniform sampler2D rockyMap; uniform sampler2D mudMap;\n" + shader.fragmentShader.replace("#include <map_fragment>", `
+        vec2 uvGround = terrainPosition.xz / 150.0;
         vec4 dirtColor = texture2D(map, uvGround);
-        vec4 grassColor = texture2D(grassMap, uvGround);
-        vec4 stoneColor = texture2D(stoneMap, uvGround);
-        float rocky = smoothstep(11.0, 20.0, terrainPosition.y);
-        float grassy = smoothstep(1.0, 8.0, terrainPosition.y);
-        diffuseColor *= mix(mix(dirtColor, grassColor, grassy), stoneColor, rocky);
+        vec4 forestColor = mix(texture2D(forestMap, uvGround), texture2D(leavesMap, uvGround * 1.3), smoothstep(.35, .75, vZone.w));
+        vec4 rockyColor = texture2D(rockyMap, uvGround);
+        vec4 mudColor = texture2D(mudMap, uvGround);
+        // zone.x = forest, zone.y = quarry stone, zone.z = shore mud, remainder = path dirt
+        vec4 ground = mix(dirtColor, forestColor, vZone.x);
+        ground = mix(ground, rockyColor, vZone.y);
+        ground = mix(ground, mudColor, vZone.z);
+        diffuseColor *= ground;
       `);
     };
     this.waterMaterial.onBeforeCompile = (shader: any) => {
@@ -330,15 +335,19 @@ export class WorldRenderer {
       const geometry = new PlaneGeometry(WORLD.chunkSize, WORLD.chunkSize, segments, segments);
       geometry.rotateX(-Math.PI / 2);
       const positions = geometry.getAttribute("position"), uvs = geometry.getAttribute("uv");
-      const colors = new Float32Array(positions.count * 3), color = new Color();
+      const colors = new Float32Array(positions.count * 3), zones = new Float32Array(positions.count * 4), color = new Color();
       const waterVertices: number[] = [];
       for (let i = 0; i < positions.count; i++) {
         const wx = chunk.x + WORLD.chunkSize / 2 + positions.getX(i), wy = chunk.y + WORLD.chunkSize / 2 + positions.getZ(i);
         positions.setY(i, terrainHeight(wx, wy));
         uvs.setXY(i, wx / 120, wy / 120);
         const q = quarryBlend(wx, wy), path = pathBlend(wx, wy);
-        color.set(q > .5 ? "#9aa19b" : path > .3 ? "#b6aa93" : "#8c9779");
-        color.multiplyScalar(.8 + hash2(17, Math.round(wx), Math.round(wy)) * .25);
+        let shore = 0;
+        for (const [dx, dy] of [[34, 0], [-34, 0], [0, 34], [0, -34], [0, 0]] as const) if (biomeAt(wx + dx, wy + dy) === "agua") shore = 1;
+        zones[i * 4] = 1 - Math.min(1, path * 1.4); zones[i * 4 + 1] = q; zones[i * 4 + 2] = shore * (1 - q * .5);
+        zones[i * 4 + 3] = fbm(WORLD.seed + 401, wx / 260, wy / 260);
+        color.set("#ffffff");
+        color.multiplyScalar(.82 + hash2(17, Math.round(wx), Math.round(wy)) * .18);
         colors[i * 3] = color.r; colors[i * 3 + 1] = color.g; colors[i * 3 + 2] = color.b;
       }
       for (let x = 0; x < segments; x++) for (let y = 0; y < segments; y++) {
@@ -346,7 +355,7 @@ export class WorldRenderer {
         if (biomeAt(wx + step / 2, wy + step / 2) !== "agua") continue;
         waterVertices.push(wx, -5, wy, wx, -5, wy + step, wx + step, -5, wy, wx + step, -5, wy, wx, -5, wy + step, wx + step, -5, wy + step);
       }
-      geometry.setAttribute("color", new Float32BufferAttribute(colors, 3)); geometry.computeVertexNormals();
+      geometry.setAttribute("color", new Float32BufferAttribute(colors, 3)); geometry.setAttribute("zone", new Float32BufferAttribute(zones, 4)); geometry.computeVertexNormals();
       const mesh = new Mesh(geometry, this.groundMaterial);
       mesh.position.set(chunk.x + WORLD.chunkSize / 2, 0, chunk.y + WORLD.chunkSize / 2); mesh.receiveShadow = true;
       this.scene.add(mesh); this.ground.set(chunk.key, mesh);
