@@ -1,6 +1,6 @@
 # Melhoria visual procedural
 
-- [ ] Relevo visual e texturas em cache, sem imagens ou dependências novas.
-- [ ] Árvores, pedreira, detalhes instanciados e água animada.
-- [ ] Personagens legíveis, olhos fixos, névoa distante e iluminação em 360°.
-- [ ] Verificar prévia em desktop/celular e preservar testes da lógica.
+- [x] Relevo visual e texturas em cache, sem imagens ou dependências novas.
+- [x] Árvores, pedreira, detalhes instanciados e água animada.
+- [x] Personagens legíveis, olhos fixos, névoa distante e iluminação em 360°.
+- [x] Verificar prévia em desktop/celular e preservar testes da lógica.
