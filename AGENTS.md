@@ -36,3 +36,5 @@ use the editor.
 
 - Render-only terrain elevation and cached procedural surface maps live in the rendering layer; align visual feet to terrain without changing simulation coordinates or collisions.
 - Terrain/material colour maps come from the user-supplied atlas crops in src/assets/textures (bump stays procedural); ground zones (forest/stone/shore mud/path) are a per-vertex attribute so biomes read distinctly.
+
+- Player articulation lives in src/game/character: pose.ts is pure math and rig.ts reads simulation state without mutating it; enemies keep their existing renderer so player animation changes cannot alter combat.

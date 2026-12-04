@@ -40,7 +40,7 @@ export function solveTwoBone(s: V3, t: V3, pole: V3, l1: number, l2: number, elb
   const pd = pole.x * dx + pole.y * dy + pole.z * dz;
   let bx = pole.x - dx * pd, by = pole.y - dy * pd, bz = pole.z - dz * pd;
   let bl = Math.hypot(bx, by, bz);
-  if (bl < 1e-6) { bx = -dy; by = dx; bz = 0; bl = Math.hypot(bx, by) || 1; if (bl < 1e-6) { bx = 0; by = 0; bz = 1; bl = 1; } }
+  if (bl < 1e-6) { bx = -dy; by = dx; bz = 0; bl = Math.hypot(bx, by); if (bl < 1e-6) { bx = 1; by = 0; bz = 0; bl = 1; } }
   bx /= bl; by /= bl; bz /= bl;
   elbow.x = s.x + dx * a + bx * h; elbow.y = s.y + dy * a + by * h; elbow.z = s.z + dz * a + bz * h;
   hand.x = s.x + dx * d; hand.y = s.y + dy * d; hand.z = s.z + dz * d;

@@ -1,5 +1,5 @@
 import { BackSide, BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3 } from "three";
-import { BODY, JOINTS, StateBlender, angDiff, clamp, legAngles, selectState, solveTwoBone, type V3 } from "./pose";
+import { BODY, JOINTS, StateBlender, angDiff, clamp, legAngles, selectState, solveTwoBone, type V3, type StateInput } from "./pose";
 import { gripFor, type GripDef } from "../config/weapons";
 import { DODGE } from "../config/player";
 import { EFFECTS } from "../config/animations";
@@ -42,8 +42,12 @@ export class HumanRig {
   weaponId = "";
   private grip: GripDef = gripFor("hand");
   private swapBlend = 1;
+  private readonly models = new Map<string, WeaponModel>();
+  private readonly input: StateInput = { dead: false, dodging: false, hurt: false, harvesting: false, attacking: false, shooting: false, reloading: false, moving: 0 };
   private legYaw = 0; private lastX = NaN; private lastY = NaN; private moveDir = 0; private backward = false;
   private lastT = NaN; private deathT = 0; private breathe = 0; private brake = 0; private speed = 0;
+  private readonly swapPosition = new Vector3();
+  private readonly swapRotation = new Quaternion();
   private readonly leg = { coxa: 0, joelho: 0 };
   private readonly v = { a: new Vector3(), b: new Vector3(), c: new Vector3(), d: new Vector3() };
   private readonly q = { a: new Quaternion(), b: new Quaternion() };
@@ -97,10 +101,15 @@ export class HumanRig {
     for (const m of meshes) { m.castShadow = true; const o = new Mesh(m.geometry, outline); o.scale.setScalar(1.05); o.name = "outline"; m.add(o); }
   }
 
-  setWeapon(id: string, dispose: (o: Object3D) => void) {
+  setWeapon(id: string, _dispose: (o: Object3D) => void) {
     if (this.weaponId === id) return;
-    if (this.weapon) { this.weaponPivot.remove(this.weapon.group); dispose(this.weapon.group); }
-    this.weapon = createWeaponModel(id);
+    this.swapPosition.copy(this.weaponPivot.position);
+    this.swapRotation.copy(this.weaponPivot.quaternion);
+    if (this.weapon) this.weapon.group.visible = false;
+    let model = this.models.get(id);
+    if (!model) { model = createWeaponModel(id); this.models.set(id, model); this.weaponPivot.add(model.group); }
+    this.weapon = model;
+    model.group.visible = true;
     this.weaponId = id;
     this.weaponPivot.add(this.weapon.group);
     this.grip = gripFor(id);
@@ -110,13 +119,14 @@ export class HumanRig {
   }
 
   /** Atualiza a pose a partir do estado já calculado pela lógica (a lógica nunca espera a animação). */
-  update(p: PlayerState, combat: Combat, survival: Survival, moving: number, t: number) {
-    const dt = Number.isFinite(this.lastT) ? clamp(t - this.lastT, 0, 0.05) : 0; this.lastT = t;
+  update(p: PlayerState, combat: Combat, survival: Survival, moving: number, t: number, frameDt = 0) {
+    const dt = p.health <= 0 ? frameDt : Number.isFinite(this.lastT) ? clamp(t - this.lastT, 0, 0.05) : 0; this.lastT = t;
     const harvesting = survival.swing > 0;
     const firearm = !harvesting && combat.weapon.tipo === "fogo";
     const dead = p.health <= 0;
     this.deathT = dead ? this.deathT + dt : 0;
-    const state = selectState({ dead, dodging: combat.dodgeT > 0, hurt: combat.hurt > 0.12, harvesting, attacking: !!combat.anim, shooting: firearm && combat.recoil > 0, reloading: combat.reloadT > 0, moving });
+    const i = this.input; i.dead = dead; i.dodging = combat.dodgeT > 0; i.hurt = combat.hurt > 0.12; i.harvesting = harvesting; i.attacking = !!combat.anim; i.shooting = firearm && combat.recoil > 0; i.reloading = combat.reloadT > 0; i.moving = moving;
+    const state = selectState(i);
     const posture = this.blender.update(state, dt);
 
     // direção: pernas seguem o movimento, tronco e cabeça seguem a mira
@@ -127,7 +137,7 @@ export class HumanRig {
       if (sp > 5) this.moveDir = Math.atan2(dy, dx);
     }
     this.lastX = p.x; this.lastY = p.y;
-    const locomotion = combat.dodgeT > 0 ? 0 : moving;
+    const locomotion = dead || combat.dodgeT > 0 ? 0 : clamp(this.speed / 170, 0, 1);
     let legTarget = p.angle;
     if (locomotion > 0.08) {
       this.backward = Math.abs(angDiff(this.moveDir, p.angle)) > Math.PI * 0.6;
@@ -147,8 +157,8 @@ export class HumanRig {
     const dodgeK = combat.dodgeT > 0 ? 1 - combat.dodgeT / DODGE.duracao : 0;
     const phase = this.backward ? -p.walk : p.walk;
     const run = clamp((locomotion - 0.6) / 0.4, 0, 1);
-    const [l0, l1] = this.legs;
-    for (const [i, lg] of [l0, l1].entries()) {
+    for (let i = 0; i < this.legs.length; i++) {
+      const lg = this.legs[i];
       if (!lg) continue;
       legAngles(phase + i * Math.PI, locomotion * (1 + run * 0.35), this.leg);
       const crouchKnee = posture.agachar * 0.06 + (dodgeK > 0 ? Math.sin(dodgeK * Math.PI) * 1.2 * (i ? 0.6 : 1) : 0) + fallE * 0.2;
@@ -163,14 +173,14 @@ export class HumanRig {
 
     // tronco: torção limitada, postura de lado ao mirar/atacar, inclinação ao correr e peso ao frear
     const side = posture.lado + (this.grip.pose === "pistola" ? 0 : 0.1);
-    const torsoFacing = clamp(aimRel, -JOINTS.tronco, JOINTS.tronco) - side;
+    const torsoFacing = clamp(aimRel - side, -JOINTS.tronco, JOINTS.tronco);
     const lean = posture.inclinar + run * 0.12 - Math.min(0.25, this.brake) + (dodgeK > 0 ? Math.sin(dodgeK * Math.PI) * 0.5 : 0) - (combat.hurt > 0 ? combat.hurt * 0.6 : 0);
     this.torso.rotation.set(-Math.sin(p.walk) * 0.04 * locomotion, -torsoFacing, -lean);
-    this.torso.scale.y = 1 + Math.sin(this.breathe * 1.7) * 0.012;
-    this.head.rotation.set(0, -clamp(aimRel - torsoFacing, -JOINTS.pescoco, JOINTS.pescoco), lean * 0.4 + (combat.hurt > 0 ? combat.hurt * 0.8 : 0));
+    this.torso.position.y = idle * 0.25;
+    this.neck.rotation.set(0, -clamp(aimRel - torsoFacing, -JOINTS.pescoco, JOINTS.pescoco), lean * 0.4 + (combat.hurt > 0 ? combat.hurt * 0.8 : 0));
 
     // arma: referencial da mira; animações seguem os tempos da lógica
-    const g = this.grip; let [px, py, pz] = g.posicao; let [rx, ry, rz] = g.rotacao; let yaw = 0;
+    const g = this.grip; let px = g.posicao[0], py = g.posicao[1], pz = g.posicao[2]; let rx = g.rotacao[0], ry = g.rotacao[1], rz = g.rotacao[2]; let yaw = 0;
     const a = combat.anim;
     if (harvesting) {
       const k = 1 - survival.swing / EFFECTS.golpe; // golpe termina quando o recurso é aplicado
@@ -180,8 +190,8 @@ export class HumanRig {
     } else if (a) {
       const half = (a.w.arco ?? 90) * Math.PI / 360, heavy = g.pose === "pesada";
       let o: number, raise: number;
-      if (a.t < a.prep) { const k = a.t / Math.max(0.001, a.prep); o = (half + 0.3) * ease(k); raise = k; }
-      else if (a.t < a.prep + 0.2) { const k = (a.t - a.prep) / 0.2; o = half + 0.3 - (2 * half + 0.3) * ease(k); raise = 1 - k; }
+      if (a.t < a.prep) { const k = a.t / Math.max(0.001, a.prep); o = (half + 0.3) * Math.sin(k * Math.PI); raise = Math.sin(k * Math.PI); }
+      else if (a.t < a.prep + 0.2) { const k = (a.t - a.prep) / 0.2; o = -half * ease(k); raise = 0; }
       else { const k = (a.t - a.prep - 0.2) / 0.15; o = -half * (1 - k); raise = 0; }
       yaw = o + angDiff(a.angle, p.angle);
       rz += raise * (heavy ? 0.7 : 0.35) - 0.3; px += 6; py += raise * (heavy ? 8 : 4);
@@ -195,6 +205,8 @@ export class HumanRig {
     this.aim.rotation.set(0, -(aimRel), 0);
     this.weaponPivot.position.set(Math.cos(base + yaw) * r, py, Math.sin(base + yaw) * r);
     this.weaponPivot.rotation.set(rx, -(ry + yaw), rz);
+    this.swapBlend = Math.min(1, this.swapBlend + dt / 0.15);
+    if (this.swapBlend < 1) { this.weaponPivot.position.lerp(this.swapPosition, 1 - this.swapBlend); this.weaponPivot.quaternion.slerp(this.swapRotation, 1 - this.swapBlend); }
     if (this.weapon) {
       this.weapon.group.position.x = 0;
       this.weapon.flash.visible = combat.muzzle > 0 && firearm;
@@ -203,12 +215,31 @@ export class HumanRig {
 
     // mãos presas na arma por IK de dois ossos
     this.group.updateMatrixWorld(true);
-    this.swapBlend = Math.min(1, this.swapBlend + dt / 0.15);
-    const reloadW = firearm && combat.reloadT > 0 ? Math.sin(clamp((1 - combat.reloadT / combat.reloadDur - 0.1) / 0.6, 0, 1) * Math.PI) : 0;
+    // Keep both grip points inside arm reach, moving only the visual weapon.
+    // This prevents detached hands when a wide swing crosses the shoulder plane.
+    for (let pass = 0; pass < 12; pass++) {
+      let corrected = false;
+      for (const arm of this.arms) {
+        const target = (arm.side > 0 ? this.gripMain : this.gripSupport).getWorldPosition(this.v.a);
+        const shoulder = arm.shoulder.getWorldPosition(this.v.b);
+        this.v.c.copy(target).sub(shoulder);
+        const length = this.v.c.length(), reach = (BODY.braco + BODY.antebraco - 0.15) * this.group.scale.x;
+        const minReach = Math.sqrt(BODY.braco ** 2 + BODY.antebraco ** 2 + 2 * BODY.braco * BODY.antebraco * Math.cos(JOINTS.cotovelo.max)) * this.group.scale.x + 0.15;
+        if (length > reach || length < minReach) {
+          corrected = true;
+          this.v.c.multiplyScalar((clamp(length, minReach, reach) - length) / Math.max(0.0001, length)).add(target);
+          this.aim.worldToLocal(this.v.c); this.aim.worldToLocal(target);
+          this.weaponPivot.position.add(this.v.c.sub(target));
+          this.group.updateMatrixWorld(true);
+        }
+      }
+      if (!corrected) break;
+    }
+    
     for (const arm of this.arms) {
       const target = (arm.side > 0 ? this.gripMain : this.gripSupport).getWorldPosition(this.v.a);
-      if (arm.side < 0 && reloadW > 0) { this.v.b.set(3, -1, -8); this.hips.localToWorld(this.v.b); target.lerp(this.v.b, reloadW); }
-      if (this.swapBlend < 1 && arm.last.lengthSq() > 0) target.lerp(arm.last, 1 - this.swapBlend).copy(target);
+      
+      
       const sw = arm.shoulder.getWorldPosition(this.v.c);
       this.torso.getWorldQuaternion(this.q.a);
       this.v.d.set(-0.4, -1, arm.side * 0.9).applyQuaternion(this.q.a);

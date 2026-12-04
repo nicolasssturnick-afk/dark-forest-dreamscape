@@ -34,7 +34,8 @@ import { WORLD } from "./config/world";
 import { EFFECTS } from "./config/animations";
 import { fbm, hash2 } from "./noise";
 import { ITEM_BY_ID } from "./config/items";
-import { createCharacterRig, createChestRig, createWeaponModel, solid, textured, surfaceTextures, terrainHeight, pathBlend, disposeSurfaces, type CharacterRig, type ChestRig } from "./sprites";
+import { createCharacterRig, createChestRig, solid, textured, surfaceTextures, terrainHeight, pathBlend, disposeSurfaces, type CharacterRig, type ChestRig } from "./sprites";
+import { HumanRig } from "./character/rig";
 import { LightingRig } from "./lighting";
 import type { Combat, Enemy, PlayerState } from "./combat";
 import type { Survival } from "./survival";
@@ -229,7 +230,8 @@ export class WorldRenderer {
   private readonly waterMaterial = new MeshStandardMaterial({ color: "#243a3e", roughness: .18, metalness: .35, transparent: true, opacity: .8 });
   private readonly water = new Map<string, Mesh>();
   private readonly waterTime = { value: 0 };
-  private readonly playerRig = createCharacterRig("#baab8c", "#8c8975");
+  private readonly playerRig = new HumanRig({ pele: "#baab8c", roupa: "#8c8975", calca: "#242521", botas: "#242521" });
+  private playerFrameTime = 0;
   private readonly enemies = new Map<Enemy, CharacterRig>();
   private readonly chests = new Map<string, ChestRig>();
   private readonly torches: Group[] = [];
@@ -314,7 +316,11 @@ export class WorldRenderer {
     this.syncResources(map, cam, t);
     this.syncChests(map);
     this.syncTorches(map, t);
-    this.updatePlayer(p, combat, survival, moving);
+    const frameTime = performance.now() / 1000;
+    const visualDt = this.playerFrameTime ? Math.min(0.05, frameTime - this.playerFrameTime) : 0;
+    this.playerFrameTime = frameTime;
+    this.playerRig.setWeapon(survival.swing > 0 ? survival.tool ?? "hand" : combat.weapon.id, disposeObject);
+    this.playerRig.update(p, combat, survival, moving, t, visualDt);
     this.updateEnemies(combat.enemies);
     this.syncEffects(p, combat, survival);
     this.lighting.update(p, map, t, survival.day.night, combat.lights());
@@ -445,57 +451,6 @@ export class WorldRenderer {
       const flame = group.getObjectByName("flame");
       flame?.scale.set(1 + Math.sin(t * 13 + index) * 0.08, 1 + Math.sin(t * 11 + index) * 0.13, 1);
     });
-  }
-
-  private setWeapon(rig: CharacterRig, id: string) {
-    if (rig.weaponId === id) return;
-    if (rig.weapon) { rig.weaponSocket.remove(rig.weapon.group); disposeObject(rig.weapon.group); }
-    rig.weapon = createWeaponModel(id);
-    rig.weaponId = id;
-    rig.weaponSocket.add(rig.weapon.group);
-  }
-
-  private updatePlayer(p: PlayerState, combat: Combat, survival: Survival, moving: number) {
-    const rig = this.playerRig;
-    const walk = Math.sin(p.walk) * moving;
-    rig.group.position.set(p.x, terrainHeight(p.x, p.y) + Math.abs(Math.sin(p.walk)) * moving * 1.2, p.y);
-    rig.group.rotation.y = -p.angle;
-    rig.leftLeg.rotation.z = walk * 0.55;
-    rig.rightLeg.rotation.z = -walk * 0.55;
-    rig.skinMaterial.color.set(combat.hurt > 0.15 ? "#b04030" : "#baab8c");
-    rig.clothMaterial.color.set(combat.hurt > 0.15 ? "#792b25" : "#8c8975");
-
-    const harvesting = survival.swing > 0;
-    this.setWeapon(rig, harvesting ? survival.tool ?? "hand" : combat.weapon.id);
-    let offset = 0.08 + walk * 0.04;
-    let relativeAngle = 0;
-    if (harvesting) {
-      const k = 1 - survival.swing / EFFECTS.golpe;
-      offset = 1.5 - k * 2.8;
-    } else if (combat.anim) {
-      const a = combat.anim;
-      const half = (a.w.arco ?? 90) * Math.PI / 360;
-      relativeAngle = a.angle - p.angle;
-      if (a.t < a.prep) offset = 0.9 + (half + 0.3 - 0.9) * (1 - Math.pow(1 - a.t / Math.max(0.001, a.prep), 2));
-      else if (a.t < a.prep + 0.2) {
-        const k = (a.t - a.prep) / 0.2;
-        offset = half + 0.3 - (2 * half + 0.3) * (1 - Math.pow(1 - k, 2));
-      } else offset = -half + (0.9 + half) * (a.t - a.prep - 0.2) / 0.15;
-    }
-    rig.rightArm.rotation.y = -(relativeAngle + offset);
-    rig.rightArm.rotation.z = combat.reloadT > 0 ? Math.sin((1 - combat.reloadT / combat.reloadDur) * Math.PI) * 0.55 : walk * 0.08;
-    const twoHands = harvesting || combat.weapon.duasMaos;
-    rig.leftArm.rotation.y = twoHands ? -(relativeAngle + offset) : -walk * 0.16;
-    rig.leftArm.rotation.z = twoHands ? -0.18 : walk * 0.3;
-    rig.weaponSocket.position.x = 24 - (combat.recoil > 0 ? combat.recoil / 0.12 * 5 : 0);
-    if (rig.weapon) {
-      rig.weapon.flash.visible = combat.muzzle > 0 && combat.weapon.tipo === "fogo";
-      if (rig.weapon.flash.visible) {
-        const k = combat.muzzle / 0.07;
-        rig.weapon.flash.scale.setScalar(Math.max(0.2, k));
-        rig.weapon.flash.rotation.x = combat.time * 31;
-      }
-    }
   }
 
   private updateEnemies(enemies: Enemy[]) {
