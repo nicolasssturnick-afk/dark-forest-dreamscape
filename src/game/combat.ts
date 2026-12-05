@@ -1,7 +1,7 @@
 import { ENEMIES, HORDE, SPAWN, type EnemyDef } from "./config/enemies";
 import { WEAPONS, type WeaponDef } from "./config/weapons";
 import { DODGE, PLAYER, STAMINA } from "./config/player";
-import { resolveCollisions, moveOnLand, walkable, type GameMap } from "./map";
+import { resolveCollisions, moveOnLand, inWater, inLoadedArea, chunkLoaded, biomeAt, type GameMap } from "./map";
 import type { Camera } from "./camera";
 
 export interface Enemy { def: EnemyDef; x: number; y: number; hp: number; vx: number; vy: number; flash: number; atk: number; walk: number; angle: number }
@@ -40,6 +40,7 @@ export class Combat {
     for (const w of WEAPONS) if (w.tipo === "fogo") { this.mag[w.id] = w.carregador ?? 0; this.reserve[w.id] = w.municaoInicial ?? 0; }
   }
   private lastP: PlayerState | null = null;
+  private lastMap: GameMap | null = null;
   startReload() {
     const w = this.weapon;
     if (w.tipo !== "fogo" || this.reloadT > 0) return;
@@ -63,7 +64,8 @@ export class Combat {
     return true;
   }
 
-  tryAttack(p: PlayerState) {
+  tryAttack(p: PlayerState, map: GameMap | null = this.lastMap) {
+    if(map ? inWater(map,p) : biomeAt(p.x,p.y)==="agua")return;
     const w = this.weapon;
     if (this.cooldown > 0 || this.dodgeT > 0 || this.reloadT > 0) return;
     if (w.tipo === "fogo") {
@@ -102,7 +104,11 @@ export class Combat {
   }
 
   update(dt: number, p: PlayerState, map: GameMap, cam: Camera) {
-    this.time += dt; this.lastP = p;
+    this.time += dt; this.lastP = p;this.lastMap=map;
+    const submerged=inWater(map,p);
+    this.enemies=this.enemies.filter(e=>inLoadedArea(e.x,e.y,p.x,p.y)&&chunkLoaded(map,e.x,e.y));
+    this.projectiles=this.projectiles.filter(pr=>inLoadedArea(pr.x,pr.y,p.x,p.y)&&chunkLoaded(map,pr.x,pr.y));
+    if(submerged){this.pendingHits=[];this.anim=null;this.recoil=0;this.muzzle=0;this.projectiles=[];this.swings=[];}
     this.recoil = Math.max(0, this.recoil - dt); this.muzzle = Math.max(0, this.muzzle - dt); this.shake = Math.max(0, this.shake - dt * 2.5);
     if (this.anim) { this.anim.t += dt; if (this.anim.t >= this.anim.dur) this.anim = null; }
     if (this.reloadT > 0) {
@@ -136,7 +142,7 @@ export class Combat {
       const half = ((h.w.arco ?? 90) * Math.PI) / 360;
       this.swings.push({ x: p.x, y: p.y, angle: h.angle, w: h.w, t: 0 });
       for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
+        if (e.hp <= 0 || inWater(map,e)) continue;
         const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy);
         if (d > h.w.alcance + e.def.raio) continue;
         if (d > e.def.raio + PLAYER.radius && Math.abs(angDiff(Math.atan2(dy, dx), h.angle)) > half) continue;
@@ -148,6 +154,7 @@ export class Combat {
     // projéteis
     for (const pr of this.projectiles) {
       pr.life -= dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt;
+      if(inWater(map,pr)||!chunkLoaded(map,pr.x,pr.y)){pr.life=0;continue;}
       for (const o of map.obstacles) {
         if (o.hits <= 0 || o.resource === "graveto" || o.resource === "arbusto") continue;
         const cr = o.kind === "tree" ? o.r * 0.45 : o.r;
@@ -155,7 +162,7 @@ export class Combat {
       }
       if (pr.life <= 0) continue;
       for (const e of this.enemies) {
-        if (e.hp > 0 && Math.hypot(e.x - pr.x, e.y - pr.y) < e.def.raio + 3) { this.damage(e, pr.w, pr.x - pr.vx * 0.01, pr.y - pr.vy * 0.01, p); pr.life = 0; break; }
+        if (e.hp > 0 && !inWater(map,e) && !submerged && Math.hypot(e.x - pr.x, e.y - pr.y) < e.def.raio + 3) { this.damage(e, pr.w, pr.x - pr.vx * 0.01, pr.y - pr.vy * 0.01, p); pr.life = 0; break; }
       }
     }
     this.projectiles = this.projectiles.filter((pr) => pr.life > 0);
@@ -179,7 +186,7 @@ export class Combat {
     for(let i=0;i<count;i++) {
       for(let attempt=0;attempt<16;attempt++) {
         const angle=Math.random()*Math.PI*2,x=p.x+Math.cos(angle)*dist,y=p.y+Math.sin(angle)*dist;
-        if(x<20||y<20||x>map.width-20||y>map.height-20||!walkable(map,x,y,def.raio))continue;
+        if(!chunkLoaded(map,x,y)||!inLoadedArea(x,y,p.x,p.y))continue;
         const enemy:Enemy={def,x,y,hp:def.vida,vx:0,vy:0,flash:0,atk:.5,walk:Math.random()*6,angle:0};
         resolveCollisions(map,enemy,def.raio);this.enemies.push(enemy);break;
       }
@@ -195,8 +202,8 @@ export class Combat {
       e.atk = Math.max(0, e.atk - dt);
       const wob = Math.sin(this.time * 2 + e.walk) * 0.3;
       let mx = 0, my = 0;
-      if (d > e.def.alcanceAtaque) { mx = Math.cos(e.angle + wob) * e.def.velocidade; my = Math.sin(e.angle + wob) * e.def.velocidade; e.walk += dt * 6; }
-      else if (e.atk <= 0) {
+      if (d > e.def.alcanceAtaque) { mx = Math.cos(e.angle + wob) * e.def.velocidade; my = Math.sin(e.angle + wob) * e.def.velocidade; e.walk += dt * 6 * (inWater(map,e)?0.5:1); }
+      else if (e.atk <= 0 && !inWater(map,e) && !inWater(map,p)) {
         e.atk = e.def.intervaloAtaque;
         if (this.iframes <= 0 && p.health > 0) {
           p.health = Math.max(0, p.health - e.def.dano); this.hurt = 0.35; this.shake = Math.max(this.shake, 0.5);

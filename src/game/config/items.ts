@@ -40,8 +40,6 @@ export const ITEMS: ItemDef[] = [
   tool("picareta_pedra", "Picareta de pedra", "picareta", 2, 1.5, 60, "#8a8a82"),
   tool("picareta_ferro", "Picareta de ferro", "picareta", 3, 2.2, 120, "#c07850"),
   { id: "bandagem", nome: "Bandagem", tipo: "consumivel", pilha: 5, icone: "✚", cor: "#e8e0d0", cura: 50 },
-  { id: "comida", nome: "Comida enlatada", tipo: "consumivel", pilha: 5, icone: "▣", cor: "#b08a4a" },
-  { id: "agua", nome: "Água", tipo: "consumivel", pilha: 5, icone: "◉", cor: "#6aa0c0" },
   { id: "municao_9mm", nome: "Munição 9mm", tipo: "municao", pilha: 60, icone: "⁞", cor: "#ffd27a", municaoPara: "pistola_9mm" },
 ];
 

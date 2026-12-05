@@ -7,8 +7,6 @@ export const LOOT: Record<"comum" | "medio", LootTable> = {
     rolagens: [2, 3],
     opcoes: [
       { item: "bandagem", peso: 3 },
-      { item: "comida", peso: 3 },
-      { item: "agua", peso: 3 },
       { item: "municao_9mm", peso: 3, min: 6, max: 12 },
       { item: "graveto", peso: 2, min: 2, max: 4 },
       { item: "madeira", peso: 2, min: 1, max: 3 },
@@ -22,8 +20,6 @@ export const LOOT: Record<"comum" | "medio", LootTable> = {
     rolagens: [3, 4],
     opcoes: [
       { item: "bandagem", peso: 4, min: 1, max: 2 },
-      { item: "comida", peso: 2 },
-      { item: "agua", peso: 2 },
       { item: "municao_9mm", peso: 4, min: 10, max: 20 },
       { item: "ferro", peso: 1, min: 1, max: 2 },
       { arma: "machado_lenhador", peso: 1.2, chanceRara: 0.2 },

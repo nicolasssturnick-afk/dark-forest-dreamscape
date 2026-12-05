@@ -38,3 +38,7 @@ use the editor.
 - Terrain/material colour maps come from the user-supplied atlas crops in src/assets/textures (bump stays procedural); ground zones (forest/stone/shore mud/path) are a per-vertex attribute so biomes read distinctly.
 
 - Player articulation lives in src/game/character: pose.ts is pure math and rig.ts reads simulation state without mutating it; enemies keep their existing renderer so player animation changes cannot alter combat.
+
+- Infinite chunk streaming preserves the original spawn/seed; cache at most 30x30 data chunks, evict/generate incrementally and only render/simulate the local area to avoid mobile stalls.
+- Water movement and action immunity are simulation rules in map/combat/survival; submersion and pooled water effects belong only to the renderer.
+- DEV-only window.__game exposes state, moveTo(x,y), findWater() and sim(seconds) for live verification; the canvas data-scene-ready marks the first rendered frame.

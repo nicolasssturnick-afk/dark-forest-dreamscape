@@ -16,3 +16,5 @@ export const STAMINA = {
   minParaVoltar: 30, // após esgotar
 };
 export const DODGE = { custo: 22, duracao: 0.26, velocidade: 520, invulneravel: 0.32, recarga: 0.15 };
+
+export const WATER = { speed: 0.5, surface: -5, playerNeck: 56, enemyNeck: 54, transition: 5 };

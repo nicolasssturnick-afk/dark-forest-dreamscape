@@ -1,7 +1,8 @@
 export const WORLD = {
   seed: 20261126,
   chunkSize: 512,
-  chunks: 40, // 40x40 regiões
+  loadedSide: 30, // janela de regiões carregadas
+  spawn: 10240, // preserva a clareira e os saves existentes
   cell: 32, // célula de terreno (água/colisão)
   mapCell: 64, // célula do mapa revelado
   spawnClear: 220,

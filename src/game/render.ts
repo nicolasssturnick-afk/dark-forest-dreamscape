@@ -29,8 +29,9 @@ import {
   WebGLRenderer,
 } from "three";
 import type { Camera } from "./camera";
-import { quarryBlend, biomeAt, type GameMap, type Obstacle } from "./map";
+import { quarryBlend, biomeAt, inWater, inLoadedArea, type GameMap, type Obstacle } from "./map";
 import { WORLD } from "./config/world";
+import { WATER } from "./config/player";
 import { EFFECTS } from "./config/animations";
 import { fbm, hash2 } from "./noise";
 import { ITEM_BY_ID } from "./config/items";
@@ -242,6 +243,8 @@ export class WorldRenderer {
   private readonly magazines: Mesh[] = [];
   private readonly particles: Mesh[] = [];
   private readonly floaters: Mesh[] = [];
+  private readonly ripples: Mesh[] = [];
+  private readonly splashes: Mesh[] = [];
   private readonly heal = new Group();
   private readonly baseMatrix = new Matrix4();
   private readonly quaternion = new Quaternion();
@@ -312,7 +315,7 @@ export class WorldRenderer {
   ) {
     cam.syncView(shakeX, shakeY);
     this.waterTime.value = t;
-    this.syncGround(map);
+    this.syncGround(map,cam);
     this.syncResources(map, cam, t);
     this.syncChests(map);
     this.syncTorches(map, t);
@@ -321,21 +324,25 @@ export class WorldRenderer {
     this.playerFrameTime = frameTime;
     this.playerRig.setWeapon(survival.swing > 0 ? survival.tool ?? "hand" : combat.weapon.id, disposeObject);
     this.playerRig.update(p, combat, survival, moving, t, visualDt);
-    this.updateEnemies(combat.enemies);
+    this.applyWaterPose(this.playerRig.group,p,map,WATER.playerNeck,visualDt,t);
+    this.updateEnemies(combat.enemies,map,visualDt,t);
+    this.syncWaterEffects(map,p,combat.enemies,t,moving);
     this.syncEffects(p, combat, survival);
     this.lighting.update(p, map, t, survival.day.night, combat.lights());
     this.gl.render(this.scene, cam.view);
     if (!this.ready) { this.ready = true; this.canvas.dataset["sceneReady"] = "true"; }
   }
 
-  private syncGround(map: GameMap) {
-    const active = new Set(map.chunks.keys());
+  private syncGround(map: GameMap,cam: Camera) {
+    // The 30x30 data cache is not a 30x30 GPU scene.
+    const nearby=[...map.chunks.values()].filter(chunk=>inLoadedArea(chunk.x,chunk.y,cam.x,cam.y)&&Math.hypot(chunk.x+WORLD.chunkSize/2-cam.x,chunk.y+WORLD.chunkSize/2-cam.y)<1400).sort((a,b)=>Math.hypot(a.x+256-cam.x,a.y+256-cam.y)-Math.hypot(b.x+256-cam.x,b.y+256-cam.y));
+    const active = new Set(nearby.map(chunk=>chunk.key));
     for (const [key, mesh] of this.ground) if (!active.has(key)) {
       this.scene.remove(mesh); mesh.geometry.dispose(); this.ground.delete(key);
       const water = this.water.get(key);
       if (water) { this.scene.remove(water); water.geometry.dispose(); this.water.delete(key); }
     }
-    for (const chunk of map.chunks.values()) {
+    for (const chunk of nearby) {
       if (this.ground.has(chunk.key)) continue;
       const segments = 24, step = WORLD.chunkSize / segments;
       const geometry = new PlaneGeometry(WORLD.chunkSize, WORLD.chunkSize, segments, segments);
@@ -370,6 +377,7 @@ export class WorldRenderer {
         waterGeometry.setAttribute("position", new Float32BufferAttribute(waterVertices, 3)); waterGeometry.computeVertexNormals();
         const waterMesh = new Mesh(waterGeometry, this.waterMaterial); this.scene.add(waterMesh); this.water.set(chunk.key, waterMesh);
       }
+      break; // one new terrain mesh per frame
     }
   }
 
@@ -425,7 +433,7 @@ export class WorldRenderer {
 
   private syncChests(map: GameMap) {
     const active = new Set(map.chests.map((chest) => chest.id));
-    for (const [id, rig] of this.chests) if (!active.has(id)) { this.scene.remove(rig.group); this.chests.delete(id); }
+    for (const [id, rig] of this.chests) if (!active.has(id)) { this.scene.remove(rig.group); disposeObject(rig.group); this.chests.delete(id); }
     for (const chest of map.chests) {
       let rig = this.chests.get(chest.id);
       if (!rig) { rig = createChestRig(); this.chests.set(chest.id, rig); this.scene.add(rig.group); }
@@ -453,7 +461,7 @@ export class WorldRenderer {
     });
   }
 
-  private updateEnemies(enemies: Enemy[]) {
+  private updateEnemies(enemies: Enemy[],map:GameMap,dt:number,t:number) {
     const active = new Set(enemies);
     for (const [enemy, rig] of this.enemies) if (!active.has(enemy)) {
       this.scene.remove(rig.group);
@@ -472,8 +480,9 @@ export class WorldRenderer {
         this.enemies.set(enemy, rig);
         this.scene.add(rig.group);
       }
-      const lunge = enemy.atk > enemy.def.intervaloAtaque - 0.2 ? 7 : 0;
+      const lunge = !inWater(map,enemy) && enemy.atk > enemy.def.intervaloAtaque - 0.2 ? 7 : 0;
       rig.group.position.set(enemy.x + Math.cos(enemy.angle) * lunge, terrainHeight(enemy.x, enemy.y), enemy.y + Math.sin(enemy.angle) * lunge);
+      this.applyWaterPose(rig.group,enemy,map,WATER.enemyNeck,dt,t);
       rig.group.rotation.y = -enemy.angle;
       const walk = Math.sin(enemy.walk);
       rig.leftLeg.rotation.z = walk * 0.5;
@@ -485,6 +494,32 @@ export class WorldRenderer {
       rig.skinMaterial.color.set(enemy.flash > 0 ? "#f4ead8" : enemy.def.corPele).lerp(new Color("#c0c5ad"), .32);
       rig.clothMaterial.color.set(enemy.flash > 0 ? "#ffffff" : enemy.def.corRoupa).lerp(new Color("#8e998b"), .25);
     }
+  }
+
+  private applyWaterPose(group:Group,p:{x:number;y:number},map:GameMap,neck:number,dt:number,t:number){
+    const previous=Number(group.userData["immersion"]??0),target=inWater(map,p)?1:0;
+    const immersion=previous+(target-previous)*(1-Math.exp(-WATER.transition*dt));
+    group.userData["immersion"]=immersion;
+    const ground=terrainHeight(p.x,p.y),submerged=WATER.surface-neck+Math.sin(t*2.5+p.x*.01)*.7;
+    group.position.y+=(submerged-ground)*immersion;
+  }
+
+  private syncWaterEffects(map:GameMap,p:PlayerState,enemies:Enemy[],t:number,moving:number){
+    const swimmers=[{x:p.x,y:p.y,walk:p.walk,moving},...enemies.map(e=>({x:e.x,y:e.y,walk:e.walk,moving:1}))].filter(e=>inWater(map,e));
+    syncPool(this.scene,this.ripples,swimmers,()=>{
+      const g=new RingGeometry(.88,1,24);g.rotateX(-Math.PI/2);
+      return new Mesh(g,new MeshBasicMaterial({color:WORLD.mapaCores.agua,transparent:true,opacity:.45,side:DoubleSide,depthWrite:false}));
+    },(mesh,e)=>{
+      const phase=(t*1.5+e.walk*.05)%1;
+      mesh.position.set(e.x,WATER.surface+1.5,e.y);mesh.scale.set(12+phase*28,1,10+phase*22);
+      (mesh.material as MeshBasicMaterial).color.set("#9aadaa");(mesh.material as MeshBasicMaterial).opacity=(1-phase)*.5;
+    });
+    const drops=swimmers.filter(e=>e.moving>.1).flatMap(e=>[0,1,2,3].map(i=>({e,i})));
+    syncPool(this.scene,this.splashes,drops,()=>new Mesh(new SphereGeometry(1.2,5,4),solid("#9aadaa")),(mesh,{e,i})=>{
+      const phase=(t*3+i*.25)%1,angle=i*Math.PI/2+e.walk*.05;
+      mesh.position.set(e.x+Math.cos(angle)*(8+phase*13),WATER.surface+1+Math.sin(phase*Math.PI)*7,e.y+Math.sin(angle)*(8+phase*13));
+      mesh.scale.setScalar((1-phase)*.9+.1);
+    });
   }
 
   private syncEffects(p: PlayerState, combat: Combat, survival: Survival) {

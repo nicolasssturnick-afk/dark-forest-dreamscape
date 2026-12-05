@@ -8,7 +8,7 @@ import { dayInfo } from './daynight';
 import { rollLoot, type LootEntry } from './loot';
 import { harvestAccess, harvestHit } from './harvest';
 import { drawSprite } from './sprites';
-import type { GameMap, Obstacle, Chest } from './map';
+import { inWater, type GameMap, type Obstacle, type Chest } from './map';
 import type { PlayerState, Combat } from './combat';
 import type { Camera } from './camera';
 import type { SavedGame } from './save';
@@ -21,8 +21,9 @@ export class Survival {
  get day(){return dayInfo(this.seconds);}
  say(message:string){this.message=message;this.messageT=3;}
  selectTarget(map:GameMap,p:PlayerState) {
+  if(inWater(map,p)){this.target=null;this.progress=0;this.held=false;this.swing=0;this.activeChest=null;return;}
   if(this.held&&this.target&&'hits' in this.target&&this.target.hits>0&&Math.hypot(this.target.x-p.x,this.target.y-p.y)<this.target.r+HARVEST.alcance+15)return;
-  const options=[...map.obstacles.filter(o=>o.hits>0),...map.chests];
+  const options=[...map.obstacles.filter(o=>o.hits>0),...map.chests].filter(o=>!inWater(map,o));
   const next=options.filter(o=>Math.hypot(o.x-p.x,o.y-p.y)<('r' in o?o.r:20)+HARVEST.alcance).sort((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y))[0]??null;
   if(next?.id!==this.target?.id)this.progress=0;
   this.target=next;

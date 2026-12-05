@@ -5,7 +5,7 @@ const slot=z.object({item:z.string(),qtd:z.number().int().positive(),dur:z.numbe
 const loot=z.object({item:z.string().optional(),arma:z.string().optional(),nivel:z.number().optional(),qtd:z.number().int().nonnegative()});
 export const saveSchema=z.object({
  version:z.literal(3),seed:z.literal(WORLD.seed),
- player:z.object({x:z.number().min(0).max(WORLD.chunkSize*WORLD.chunks),y:z.number().min(0).max(WORLD.chunkSize*WORLD.chunks),angle:z.number(),walk:z.number(),health:z.number().min(0).max(100),stamina:z.number().min(0).max(100),souls:z.number().nonnegative()}),
+ player:z.object({x:z.number().finite(),y:z.number().finite(),angle:z.number(),walk:z.number(),health:z.number().min(0).max(100),stamina:z.number().min(0).max(100),souls:z.number().nonnegative()}),
  seconds:z.number().nonnegative(),slots:z.array(slot).length(MOCHILA.slots),
  explored:z.array(z.string()),revealedObjects:z.record(z.string(),z.object({x:z.number(),y:z.number(),kind:z.string()})),
  resources:z.record(z.string(),z.object({hits:z.number().int().nonnegative(),exhaustedDay:z.number().nullable()})),
@@ -15,6 +15,10 @@ export const saveSchema=z.object({
 export type SavedGame=z.infer<typeof saveSchema>;
 export const SAVE_KEY='darkflorest_world_v3';
 export function loadGame(): SavedGame|null {
- try {const raw=localStorage.getItem(SAVE_KEY);if(!raw)return null;const result=saveSchema.safeParse(JSON.parse(raw));return result.success?result.data:null;}catch{return null;}
+ try {const raw=localStorage.getItem(SAVE_KEY);if(!raw)return null;const result=saveSchema.safeParse(JSON.parse(raw));if(!result.success)return null;
+ const saved=result.data;
+ saved.slots=saved.slots.map(slot=>slot&&(slot.item==='agua'||slot.item==='comida')?null:slot);
+ for(const [id,entries] of Object.entries(saved.chests))saved.chests[id]=entries.filter(e=>e.item!=='agua'&&e.item!=='comida');
+ return saved;}catch{return null;}
 }
 export function writeGame(save: SavedGame) {try{localStorage.setItem(SAVE_KEY,JSON.stringify(save));return true;}catch{return false;}}

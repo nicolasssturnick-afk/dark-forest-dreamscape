@@ -1,6 +1,6 @@
 import { Camera } from "./camera";
 import { TouchInput, STICK_RADIUS } from "./input";
-import { createTestMap, resolveCollisions, streamChunks, moveOnLand, reveal, walkable } from "./map";
+import { createTestMap, resolveCollisions, streamChunks, moveOnLand, reveal, chunkLoaded, inWater } from "./map";
 import { WorldRenderer, drawStick } from "./render";
 import { PLAYER } from "./config/player";
 import { Combat } from "./combat";
@@ -26,7 +26,6 @@ export class Engine {
   saved = false;
   hasSave = false;
   private saveT = 0;
-  private chunkT = 0;
   attackHeld = false;
   dead = false;
   onHud?: (h: HudState) => void;
@@ -48,6 +47,13 @@ export class Engine {
     window.addEventListener("pagehide", this.save);
     document.addEventListener("visibilitychange", this.onVisibility);
     this.raf = requestAnimationFrame(this.loop);
+    const engine=this;
+    if(import.meta.env.DEV) Object.assign(window, {__game: {
+      get state(){return {player:{...engine.player},water:inWater(engine.worldMap,engine.player),chunks:engine.worldMap.chunks.size,health:engine.player.health,enemies:engine.combat.enemies.length};},
+      moveTo:(x:number,y:number)=>{this.player.x=x;this.player.y=y;this.cam.snap(x,y);},
+      sim:(seconds:number)=>{for(let left=seconds;left>0;left-=1/60)this.update(Math.min(left,1/60));},
+      findWater:()=>{const p=this.player;for(let dx=-2000;dx<=2000;dx+=32)for(let dy=-2000;dy<=2000;dy+=32)if(this.map.biome(p.x+dx,p.y+dy)==='agua')return {x:p.x+dx,y:p.y+dy};return null;},
+    }});
   }
   save = () => {
     if (this.hasSave || this.dead) return;
@@ -60,11 +66,11 @@ export class Engine {
     this.player={...saved.player};this.survival.restore(saved);this.map.changes=saved.resources;this.map.explored=new Set(saved.explored);this.map.revealedObjects=saved.revealedObjects;
     this.combat.weaponIndex=saved.combat.weaponIndex;this.combat.mag=saved.combat.mag;this.combat.reserve=saved.combat.reserve;this.combat.killed=saved.combat.killed;
     this.dead=this.player.health<=0;this.hasSave=false;this.paused=false;this.saved=true;
-    this.cam.snap(this.player.x,this.player.y);streamChunks(this.map,this.player.x,this.player.y,this.cam.w,this.cam.h,this.survival.day.day);
+    this.map.chunks.clear();this.cam.snap(this.player.x,this.player.y);streamChunks(this.map,this.player.x,this.player.y,this.cam.w,this.cam.h,this.survival.day.day);
   }
   get worldMap() { return this.map; }
   reset() {
-    this.player = { x: this.map.width / 2, y: this.map.height / 2, angle: 0, walk: 0, health: PLAYER.maxHealth, stamina: PLAYER.maxStamina, souls: 0 };
+    this.player = { x: WORLD.spawn, y: WORLD.spawn, angle: 0, walk: 0, health: PLAYER.maxHealth, stamina: PLAYER.maxStamina, souls: 0 };
     this.combat = new Combat(); this.survival = new Survival(); this.map = createTestMap(); this.dead = false; this.attackHeld = false; this.hasSave=false;this.paused=false;this.saved=false;
     streamChunks(this.map,this.player.x,this.player.y,this.cam.w||800,this.cam.h||400,1);reveal(this.map,this.player.x,this.player.y);
     this.cam.snap(this.player.x, this.player.y);
@@ -107,24 +113,24 @@ export class Engine {
     if (k.has("shift")) { k.delete("shift"); this.dodge(); }
     if (k.has("r")) { k.delete("r"); this.combat.startReload(); }
     if (k.has("q")) { k.delete("q"); this.switchWeapon(); }
-    this.chunkT += dt; if (this.chunkT > .2) { this.chunkT=0;streamChunks(this.map,p.x,p.y,this.cam.w,this.cam.h,this.survival.day.day);reveal(this.map,p.x,p.y); }
+    streamChunks(this.map,p.x,p.y,this.cam.w,this.cam.h,this.survival.day.day);reveal(this.map,p.x,p.y);
     const oldX=p.x,oldY=p.y;
     if (this.combat.dodgeT <= 0) moveOnLand(this.map,p,mv.x*PLAYER.speed*dt,mv.y*PLAYER.speed*dt,PLAYER.radius);
     resolveCollisions(this.map, p, PLAYER.radius);
     const mm = Math.hypot(mv.x, mv.y);
-    p.walk += mm * dt * 12;
+    p.walk += mm * dt * 12 * (inWater(this.map,p) ? 0.5 : 1);
     this.moving = this.combat.dodgeT > 0 ? 1 : Math.min(1, mm);
     const a = this.input.aim;
     if (a.active && Math.hypot(a.dx, a.dy) > 0.2) p.angle = lerpAngle(p.angle, Math.atan2(a.dy, a.dx), 1 - Math.exp(-18 * dt));
     else if (mm > 0.15) p.angle = lerpAngle(p.angle, Math.atan2(mv.y, mv.x), 1 - Math.exp(-14 * dt));
     this.survival.held = k.has("e") || this.survival.held;
-    if (this.attackHeld && !this.survival.held) this.combat.tryAttack(p);
+    if (this.attackHeld && !this.survival.held) this.combat.tryAttack(p,this.map);
     if (k.has(" ")) this.attackHeld = false;
     this.survival.update(dt,this.map,p,this.combat);
     this.combat.worldDay=this.survival.day.day;this.combat.worldNight=this.survival.day.night;
     this.combat.update(dt, p, this.map, this.cam);
     resolveCollisions(this.map, p, PLAYER.radius);
-    if (!walkable(this.map,p.x,p.y,PLAYER.radius)) {p.x=oldX;p.y=oldY;}
+    if (!chunkLoaded(this.map,p.x,p.y)) {p.x=oldX;p.y=oldY;}
     if (p.health <= 0) { this.dead = true; this.attackHeld = false; this.onHud?.(this.hud()); }
     this.cam.follow(p.x + Math.cos(p.angle) * 40, p.y + Math.sin(p.angle) * 40, dt);
   }
